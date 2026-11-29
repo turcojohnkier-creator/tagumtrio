@@ -7,7 +7,7 @@ import { buildPayslip, formatPayAmount, formatPayslipName } from '../../../lib/p
 const RED = '#d0021b'
 const PEACH = '#fde9e1'
 
-// A day with no pay prints "-", like the paper slip.
+// A zero amount (a day with no pay, a blank deduction) prints "-", like the paper slip.
 function display(value) {
   return Number(value || 0) === 0 ? '-' : formatPayAmount(value)
 }
@@ -43,7 +43,8 @@ function Row({ label, value, shaded = false, bold = false, red = false, labelCol
 
 /**
  * Printable payslip — a replica of the company's paper (Excel) payslip.
- * `employee`: { id, name, department }   `week`: one entry from groupPayslipWeeks()
+ * `employee`: { id, name, department }
+ * `week`: one entry from usePayslipWeeks() (groupPayslipWeeks + withDeductions)
  */
 export default function PayslipDocument({ employee, week }) {
   const slip = buildPayslip(week)
@@ -91,8 +92,7 @@ export default function PayslipDocument({ employee, week }) {
         FOR THE PERIOD OF {slip.period}
       </div>
 
-      {/* Each day of the pay week and what was earned, then the week's total.
-          Only lines the system actually computes are printed. */}
+      {/* Each day of the pay week and what was earned, then the week's gross. */}
       <div className="pt-1 pb-1">
         {slip.days.map((day) => (
           <Row
@@ -103,7 +103,19 @@ export default function PayslipDocument({ employee, week }) {
           />
         ))}
         <div className="pt-1">
-          <Row label="TOTAL" value={formatPayAmount(slip.total)} shaded bold red total />
+          <Row label="GROSS PAY" value={formatPayAmount(slip.gross)} shaded bold red total />
+        </div>
+      </div>
+
+      {/* Deductions HR typed for this employee and pay week; blank lines print "-". */}
+      <div className="pt-2 pb-1">
+        <p className="px-1.5 pb-1 text-center" style={{ color: RED, fontWeight: 700 }}>DEDUCTIONS</p>
+        {slip.deductions.map((line) => (
+          <Row key={line.key} label={line.label} value={display(line.amount)} />
+        ))}
+        <Row label="TOTAL DEDUCTIONS" value={formatPayAmount(slip.totalDeductions)} bold red />
+        <div className="pt-1">
+          <Row label="NET PAY" value={formatPayAmount(slip.net)} shaded bold red total />
         </div>
       </div>
 

@@ -68,7 +68,7 @@ export default function PrintableReport({ report }) {
         </tbody>
         <tfoot>
           <tr className="border-t-2 border-zinc-400 font-semibold">
-            <td className={th} colSpan={2}>Total ({totals.batchCount} batch{totals.batchCount === 1 ? '' : 'es'})</td>
+            <td className={th} colSpan={2}>Total</td>
             <td className={th}>{totals.totalQuantity.toLocaleString()}</td>
             <td className={th} />
             <td className={th}>{totals.workerCount} worker{totals.workerCount === 1 ? '' : 's'}</td>

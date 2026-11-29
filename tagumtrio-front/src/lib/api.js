@@ -282,6 +282,37 @@ export async function fetchPayrollPaymentsApi() {
   return apiRequest('/v1/payroll/payments')
 }
 
+// Company-wide SSS / PHIC / Pag-IBIG: { history: [{ effectiveFrom, sss, phic, pagibig }] }.
+// Each version applies from its pay week (a Thursday) until the next one. HR edits it.
+export async function fetchInsuranceApi() {
+  return apiRequest('/v1/payroll/insurance')
+}
+
+export async function updateInsuranceApi({ effectiveFrom, sss, phic, pagibig }) {
+  return apiRequest('/v1/payroll/insurance', {
+    method: 'PUT',
+    body: JSON.stringify({ effectiveFrom, sss, phic, pagibig }),
+  })
+}
+
+// Per-employee deductions (cash advance, loans, other) HR types per pay week
+// (weekStart = the week's Thursday, "YYYY-MM-DD"). Employees only get their own.
+export async function fetchPayrollDeductionsApi({ employeeId, weekStart } = {}) {
+  const query = new URLSearchParams()
+  if (employeeId != null) query.set('employeeId', String(employeeId))
+  if (weekStart) query.set('weekStart', weekStart)
+  const suffix = query.toString() ? `?${query}` : ''
+  return apiRequest(`/v1/payroll/deductions${suffix}`)
+}
+
+// amounts: { cashAdvance, other, sssLoan, pagibigLoan, note }
+export async function savePayrollDeductionApi(employeeId, weekStart, amounts) {
+  return apiRequest(`/v1/payroll/deductions/${encodeURIComponent(employeeId)}/${encodeURIComponent(weekStart)}`, {
+    method: 'PUT',
+    body: JSON.stringify(amounts),
+  })
+}
+
 export async function fetchProductionApi() {
   return []
 }
@@ -305,21 +336,31 @@ export async function fetchLeaveRequestsApi() {
   return apiRequest('/v1/leave-requests')
 }
 
-export async function approveLeaveRequestApi(requestId, approverId, payload = {}) {
-  const q = approverId ? `?approverId=${encodeURIComponent(approverId)}` : ''
-  return apiRequest(`/v1/leave-requests/${requestId}/approve${q}`, {
+// Company-wide leave allowance: { monthlyLeaveDays, maxDaysPerRequest }. HR edits it.
+export async function fetchLeavePolicyApi() {
+  return apiRequest('/v1/leave-requests/policy')
+}
+
+export async function updateLeavePolicyApi(monthlyLeaveDays) {
+  return apiRequest('/v1/leave-requests/policy', {
+    method: 'PUT',
+    body: JSON.stringify({ monthlyLeaveDays }),
+  })
+}
+
+// Leave steps: HR forwards -> GM approves -> HR grants. HR or the GM can reject.
+// The backend records the signed-in user as the one who did the step.
+function leaveStepApi(step) {
+  return (requestId, payload = {}) => apiRequest(`/v1/leave-requests/${encodeURIComponent(requestId)}/${step}`, {
     method: 'PATCH',
     body: JSON.stringify(payload),
   })
 }
 
-export async function rejectLeaveRequestApi(requestId, approverId, payload = {}) {
-  const q = approverId ? `?approverId=${encodeURIComponent(approverId)}` : ''
-  return apiRequest(`/v1/leave-requests/${requestId}/reject${q}`, {
-    method: 'PATCH',
-    body: JSON.stringify(payload),
-  })
-}
+export const forwardLeaveRequestApi = leaveStepApi('forward')
+export const approveLeaveRequestApi = leaveStepApi('approve')
+export const grantLeaveRequestApi = leaveStepApi('grant')
+export const rejectLeaveRequestApi = leaveStepApi('reject')
 
 export async function updateEmployeeApi(employeeId, payload) {
   return apiRequest(`/v1/employees/${encodeURIComponent(employeeId)}`, {

@@ -100,7 +100,7 @@ export default function ProductionCompiledReports() {
       <PageHeader
         tone="brand"
         title="Compiled Production Reports"
-        description="Each card bundles a department's compiled reports for one day. Open a bundle to review the individual reports, then submit it to GM as one batch."
+        description="Each card bundles a department's compiled reports for one day. Open a bundle to review the individual reports, then submit them all to the GM at once."
         actions={(
           <LinkButton to="/app/production" variant="secondary">
             Back to production dashboard

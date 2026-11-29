@@ -1,5 +1,5 @@
 import { Navigate, Outlet } from 'react-router-dom'
-import { Bell, ClipboardList, History, Megaphone, ScanLine, Settings, Users } from 'lucide-react'
+import { Bell, ClipboardList, FileText, History, Megaphone, Settings, Users } from 'lucide-react'
 import { useAuth } from '../../../context/auth-context'
 import { useAppData } from '../../../context/app-data-context'
 import PageTransition from '../../../shared/ui/PageTransition'
@@ -19,7 +19,7 @@ export default function LeadmanLayout() {
   }
 
   const navItems = [
-    { name: t('leadman.create_report', 'Create Report'), href: '/app/leadman', icon: ScanLine, end: true },
+    { name: t('leadman.create_report', 'Reports'), href: '/app/leadman', icon: FileText, end: true },
     { name: t('leadman.incoming_reports', 'Incoming Reports'), href: '/app/leadman/reports', icon: ClipboardList, hasUnread: Number(notificationCounts.daily_report_incoming || 0) > 0 || Number(notificationCounts.daily_report_rejected || 0) > 0 },
     { name: t('leadman.deployed_workers', 'Deployed Workers'), href: '/app/leadman/workers', icon: Users, hasUnread: Number(notificationCounts.employee_account_created || 0) > 0 },
     { name: t('leadman.history', 'History'), href: '/app/leadman/history', icon: History, hasUnread: Number(notificationCounts.daily_report_verified || 0) > 0 || Number(notificationCounts.daily_report_approved || 0) > 0 },

@@ -8,6 +8,47 @@ from sqlalchemy.orm import Session
 from app.models.leave_request import LeaveRequest
 from app.schemas.leave_request import LeaveRequestCreate, LeaveRequestPublic
 from app.services.notification_service import create_notification, notify_role
+from app.services.settings_service import get_monthly_leave_days
+
+
+# A leave request goes Employee -> HR -> GM -> HR -> Employee:
+#   pending_hr  : filed, HR checks it (forward to GM, or reject)
+#   pending_gm  : HR forwarded it, the GM approves or rejects
+#   gm_approved : the GM approved, HR grants the leave to the employee
+#   approved    : granted (final)
+#   rejected    : rejected by HR or the GM, the reason is in `note`
+PENDING_HR = "pending_hr"
+PENDING_GM = "pending_gm"
+GM_APPROVED = "gm_approved"
+APPROVED = "approved"
+REJECTED = "rejected"
+
+_STATUS_WORDS = {
+    PENDING_HR: "still with HR",
+    PENDING_GM: "already with the GM",
+    GM_APPROVED: "already approved by the GM",
+    APPROVED: "already granted",
+    REJECTED: "already rejected",
+}
+
+
+def _to_public(row: LeaveRequest) -> LeaveRequestPublic:
+    # Convert to a plain dict to avoid attribute/alias mismatches in Pydantic.
+    return LeaveRequestPublic.model_validate({
+        "id": row.id,
+        "employeeId": row.employee_id,
+        "employeeName": row.employee_name,
+        "leaveType": row.leave_type,
+        "startDate": row.start_date,
+        "endDate": row.end_date,
+        "reason": row.reason,
+        "status": PENDING_HR if row.status == "pending" else row.status,
+        "requestedAt": row.requested_at,
+        "approvedBy": row.approved_by,
+        "approvedAt": row.approved_at,
+        "note": row.note,
+        "history": list(row.history or []),
+    })
 
 
 def list_leave_requests(db: Session, employee_id: int | None = None, status: str | None = None) -> list[LeaveRequestPublic]:
@@ -17,31 +58,12 @@ def list_leave_requests(db: Session, employee_id: int | None = None, status: str
     if status:
         query = query.filter(LeaveRequest.status == status)
     rows = query.order_by(LeaveRequest.requested_at.desc()).all()
-    # Return validated public schemas. Convert ORM objects to plain dicts
-    # to avoid attribute/alias mismatches when validating with Pydantic.
-    results: list[LeaveRequestPublic] = []
-    for row in rows:
-        data = {
-            "id": row.id,
-            "employeeId": row.employee_id,
-            "employeeName": row.employee_name,
-            "leaveType": row.leave_type,
-            "startDate": row.start_date,
-            "endDate": row.end_date,
-            "reason": row.reason,
-            "status": row.status,
-            "requestedAt": row.requested_at,
-            "approvedBy": row.approved_by,
-            "approvedAt": row.approved_at,
-            "note": row.note,
-        }
-        results.append(LeaveRequestPublic.model_validate(data))
-    return results
+    return [_to_public(row) for row in rows]
 
 
-# Each leave day uses one "attempt": 2 per month, and one request covers at
-# most 2 consecutive days (a 2-day request uses both attempts).
-MONTHLY_LEAVE_DAYS = 2
+# Each leave day uses one "attempt". HR sets how many a month (see
+# settings_service.get_monthly_leave_days, default 2), and one request covers
+# at most 2 consecutive days.
 MAX_DAYS_PER_REQUEST = 2
 
 
@@ -74,6 +96,16 @@ def _start_of_manila_month(now: datetime) -> datetime:
     return local.replace(day=1, hour=0, minute=0, second=0, microsecond=0)
 
 
+def _format_range(record: LeaveRequest) -> str:
+    start = _parse_day(record.start_date)
+    end = _parse_day(record.end_date) or start
+    if start is None:
+        return ""
+    if end is None or end == start:
+        return f" on {start.strftime('%b %d')}"
+    return f" from {start.strftime('%b %d')} to {end.strftime('%b %d')}"
+
+
 def create_leave_request(db: Session, payload: LeaveRequestCreate) -> LeaveRequestPublic:
     now = datetime.now(timezone.utc)
 
@@ -88,21 +120,24 @@ def create_leave_request(db: Session, payload: LeaveRequestCreate) -> LeaveReque
     if requested_days > MAX_DAYS_PER_REQUEST:
         raise ValueError(f"A leave request can cover at most {MAX_DAYS_PER_REQUEST} consecutive days.")
 
-    # Requests filed since the 1st of this month. Rejected ones give their
-    # days back, so only pending and approved requests use up attempts.
+    # Requests filed since the 1st of this month. Days are held from the moment
+    # a request is filed (at every review step); a rejection gives them back.
     existing_this_month = (
         db.query(LeaveRequest)
         .filter(
             LeaveRequest.employee_id == int(payload.employee_id),
             LeaveRequest.requested_at >= _start_of_manila_month(now),
-            LeaveRequest.status != "rejected",
+            LeaveRequest.status != REJECTED,
         )
         .all()
     )
+    monthly_days = get_monthly_leave_days(db)
+    if monthly_days <= 0:
+        raise ValueError("Leave requests are currently not available this month.")
     used_days = sum(leave_days(row.start_date, row.end_date) for row in existing_this_month)
-    remaining = MONTHLY_LEAVE_DAYS - used_days
+    remaining = monthly_days - used_days
     if remaining <= 0:
-        raise ValueError(f"You've used all {MONTHLY_LEAVE_DAYS} leave days for this month.")
+        raise ValueError(f"You've used all {monthly_days} leave day{'' if monthly_days == 1 else 's'} for this month.")
     if requested_days > remaining:
         raise ValueError(f"You only have {remaining} leave day left this month. Choose a single day.")
 
@@ -114,115 +149,142 @@ def create_leave_request(db: Session, payload: LeaveRequestCreate) -> LeaveReque
         start_date=start.isoformat(),
         end_date=end.isoformat(),
         reason=payload.reason,
-        status="pending",
+        status=PENDING_HR,
         requested_at=now,
+        history=[{
+            "step": "filed",
+            "byRole": "employee",
+            "byId": int(payload.employee_id),
+            "byName": payload.employee_name,
+            "at": now.isoformat(),
+            "note": None,
+        }],
     )
     db.add(record)
     db.commit()
     db.refresh(record)
 
-    # GM and Production In-Charge both review leave requests.
-    for reviewer_role in ("gm", "production_incharge"):
-        notify_role(
-            db,
-            reviewer_role,
-            "leave_request_new",
-            "New leave request",
-            f"{record.employee_name} requested {record.leave_type} leave.",
-            "/app/requests",
-        )
-
-    data = {
-        "id": record.id,
-        "employeeId": record.employee_id,
-        "employeeName": record.employee_name,
-        "leaveType": record.leave_type,
-        "startDate": record.start_date,
-        "endDate": record.end_date,
-        "reason": record.reason,
-        "status": record.status,
-        "requestedAt": record.requested_at,
-        "approvedBy": record.approved_by,
-        "approvedAt": record.approved_at,
-        "note": record.note,
-    }
-    return LeaveRequestPublic.model_validate(data)
+    # HR checks every request first, then passes it to the GM.
+    notify_role(
+        db,
+        "hr",
+        "leave_request_new",
+        "New leave request",
+        f"{record.employee_name} requested {record.leave_type} leave{_format_range(record)}.",
+        "/app/requests",
+    )
+    return _to_public(record)
 
 
-def approve_leave_request(db: Session, request_id: str, approver_id: int | None = None, note: str | None = None) -> LeaveRequestPublic:
+class LeaveRequestNotFound(ValueError):
+    pass
+
+
+def _get_in_status(db: Session, request_id: str, *allowed: str) -> LeaveRequest:
+    """Load a request that is at one of the expected steps. Each step can only
+    happen once and in order, so anything else is refused."""
     record = db.get(LeaveRequest, request_id)
     if record is None:
-        raise ValueError("Leave request not found.")
-    record.status = "approved"
-    record.approved_by = int(approver_id) if approver_id is not None else None
-    record.approved_at = datetime.now(timezone.utc)
-    record.note = note
+        raise LeaveRequestNotFound("Leave request not found.")
+    current = PENDING_HR if record.status == "pending" else record.status
+    if current not in allowed:
+        raise ValueError(f"This leave request is {_STATUS_WORDS.get(current, current)}.")
+    return record
+
+
+def _advance(db: Session, record: LeaveRequest, status: str, step: str, actor, note: str | None) -> None:
+    now = datetime.now(timezone.utc)
+    record.status = status
+    record.history = list(record.history or []) + [{
+        "step": step,
+        "byRole": actor.role,
+        "byId": actor.id,
+        "byName": actor.name,
+        "at": now.isoformat(),
+        "note": note,
+    }]
     db.add(record)
     db.commit()
     db.refresh(record)
 
+
+def forward_leave_request(db: Session, request_id: str, actor, note: str | None = None) -> LeaveRequestPublic:
+    """HR checked the request and passes it to the GM."""
+    record = _get_in_status(db, request_id, PENDING_HR)
+    _advance(db, record, PENDING_GM, "forwarded", actor, note)
+    notify_role(
+        db,
+        "gm",
+        "leave_request_forwarded",
+        "Leave request for approval",
+        f"HR forwarded {record.employee_name}'s {record.leave_type} leave{_format_range(record)}.",
+        "/app/requests",
+    )
+    return _to_public(record)
+
+
+def approve_leave_request(db: Session, request_id: str, actor, note: str | None = None) -> LeaveRequestPublic:
+    """The GM approved. HR still has to grant the leave to the employee."""
+    record = _get_in_status(db, request_id, PENDING_GM)
+    record.approved_by = actor.id
+    record.approved_at = datetime.now(timezone.utc)
+    _advance(db, record, GM_APPROVED, "gm_approved", actor, note)
+    notify_role(
+        db,
+        "hr",
+        "leave_request_gm_approved",
+        "GM approved a leave request",
+        f"The GM approved {record.employee_name}'s {record.leave_type} leave. Grant it to the employee.",
+        "/app/requests",
+    )
+    return _to_public(record)
+
+
+def grant_leave_request(db: Session, request_id: str, actor, note: str | None = None) -> LeaveRequestPublic:
+    """HR gives the employee permission for the leave the GM approved."""
+    record = _get_in_status(db, request_id, GM_APPROVED)
+    _advance(db, record, APPROVED, "granted", actor, note)
     create_notification(
         db,
         record.employee_id,
         "leave_request_status",
         "Leave request approved",
-        f"Your {record.leave_type} leave request was approved.",
+        f"Your {record.leave_type} leave{_format_range(record)} was approved.",
         "/app/portal/leaves",
     )
-
-    data = {
-        "id": record.id,
-        "employeeId": record.employee_id,
-        "employeeName": record.employee_name,
-        "leaveType": record.leave_type,
-        "startDate": record.start_date,
-        "endDate": record.end_date,
-        "reason": record.reason,
-        "status": record.status,
-        "requestedAt": record.requested_at,
-        "approvedBy": record.approved_by,
-        "approvedAt": record.approved_at,
-        "note": record.note,
-    }
-    return LeaveRequestPublic.model_validate(data)
+    return _to_public(record)
 
 
-def reject_leave_request(db: Session, request_id: str, approver_id: int | None = None, note: str | None = None) -> LeaveRequestPublic:
-    record = db.get(LeaveRequest, request_id)
-    if record is None:
-        raise ValueError("Leave request not found.")
-    record.status = "rejected"
-    record.approved_by = int(approver_id) if approver_id is not None else None
-    record.approved_at = datetime.now(timezone.utc)
+def reject_leave_request(db: Session, request_id: str, actor, note: str | None = None) -> LeaveRequestPublic:
+    """HR rejects at the first check; the GM rejects a forwarded request.
+    Either way the employee is told right away and gets the days back."""
+    stage = PENDING_GM if actor.role == "gm" else PENDING_HR
+    record = _get_in_status(db, request_id, stage)
     record.note = note
-    db.add(record)
-    db.commit()
-    db.refresh(record)
+    if actor.role == "gm":
+        record.approved_by = actor.id
+        record.approved_at = datetime.now(timezone.utc)
+    _advance(db, record, REJECTED, "rejected", actor, note)
 
+    who = "the GM" if actor.role == "gm" else "HR"
     create_notification(
         db,
         record.employee_id,
         "leave_request_status",
         "Leave request rejected",
-        f"Your {record.leave_type} leave request was rejected.",
+        f"Your {record.leave_type} leave request was rejected by {who}.",
         "/app/portal/leaves",
     )
-
-    data = {
-        "id": record.id,
-        "employeeId": record.employee_id,
-        "employeeName": record.employee_name,
-        "leaveType": record.leave_type,
-        "startDate": record.start_date,
-        "endDate": record.end_date,
-        "reason": record.reason,
-        "status": record.status,
-        "requestedAt": record.requested_at,
-        "approvedBy": record.approved_by,
-        "approvedAt": record.approved_at,
-        "note": record.note,
-    }
-    return LeaveRequestPublic.model_validate(data)
+    if actor.role == "gm":
+        notify_role(
+            db,
+            "hr",
+            "leave_request_gm_rejected",
+            "GM rejected a leave request",
+            f"The GM rejected {record.employee_name}'s {record.leave_type} leave. The employee has been told.",
+            "/app/requests",
+        )
+    return _to_public(record)
 
 
 def _make_record_id(prefix: str) -> str:

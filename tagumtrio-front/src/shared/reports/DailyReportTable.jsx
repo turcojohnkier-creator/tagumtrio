@@ -139,7 +139,7 @@ export default function DailyReportTable({ entries = [], fallbackDepartment = ''
           <tfoot className="border-t-2 border-zinc-200 bg-zinc-50 text-zinc-900">
             <tr>
               <td className="px-4 py-3 font-semibold whitespace-nowrap" colSpan={2}>
-                {t('table.total')} ({totals.batchCount} batch{totals.batchCount === 1 ? '' : 'es'})
+                {t('table.total')}
               </td>
               <td className="px-4 py-3 font-semibold tabular-nums">{totals.totalQuantity.toLocaleString()}</td>
               <td className="px-4 py-3" />

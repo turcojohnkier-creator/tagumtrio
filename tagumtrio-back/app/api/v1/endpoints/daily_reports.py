@@ -12,6 +12,7 @@ from app.schemas.daily_report import DailyReportCreate, DailyReportPublic, Daily
 from app.services.daily_report_service import (
     GM_SUBMITTABLE_FROM,
     HISTORY_ROLES,
+    PRODUCTION_VISIBLE_STATUSES,
     RETURN_RULES,
     approve_daily_report,
     return_daily_report,
@@ -34,7 +35,7 @@ def post_daily_report(payload: DailyReportCreate, db: Session = Depends(get_db),
     # any authenticated leadman/production/hr can submit
     if current_user.role not in {"leadman", "production_incharge", "hr", "admin", "gm"}:
         raise HTTPException(status_code=403, detail="Insufficient permissions")
-    return create_daily_report(db, payload)
+    return create_daily_report(db, payload, current_user)
 
 
 @router.get("", response_model=list[DailyReportPublic])
@@ -45,8 +46,19 @@ def get_daily_reports(
     db: Session = Depends(get_db),
     current_user = Depends(get_current_user),
 ):
-    # allow hr/admin/production_incharge/gm to list all; leadman constrained by department(s)
-    if current_user.role in {"hr", "admin", "production_incharge", "gm"}:
+    # Production in-charge only ever sees reports the next leadman has verified;
+    # ones still waiting for (or rejected at) that step stay out of their UI.
+    if current_user.role == "production_incharge":
+        return list_daily_reports(
+            db,
+            department=department,
+            report_date=report_date,
+            target_department=target_department,
+            statuses=PRODUCTION_VISIBLE_STATUSES,
+        )
+
+    # hr/admin/gm list all; leadman constrained by department(s)
+    if current_user.role in {"hr", "admin", "gm"}:
         return list_daily_reports(db, department=department, report_date=report_date, target_department=target_department)
 
     if current_user.role == 'leadman':
@@ -95,8 +107,9 @@ def patch_daily_report(report_id: str, payload: DailyReportUpdate, db: Session =
         allowed_departments = current_user.departments or ([current_user.department] if current_user.department else [])
         if current_user.role != "leadman" or record.target_department not in allowed_departments:
             raise HTTPException(status_code=http_status.HTTP_403_FORBIDDEN, detail="Only the target department's leadman can verify or reject this report")
-        # A leadman running two neighbouring departments receives their own
-        # report: they can verify it, but rejecting it back to themselves makes no sense.
+        # New reports from a leadman who also runs the next department skip this
+        # step (see _route_new_submission). This guard covers ones that were
+        # already queued before that: rejecting back to themselves makes no sense.
         if payload.status == "rejected" and record.submitted_by is not None and record.submitted_by == current_user.id:
             raise HTTPException(status_code=http_status.HTTP_403_FORBIDDEN, detail="You can't reject a report you submitted yourself. Verify it instead.")
 
@@ -122,7 +135,7 @@ def patch_resubmit_daily_report(report_id: str, payload: DailyReportResubmit, db
     if current_user.role != "leadman":
         raise HTTPException(status_code=http_status.HTTP_403_FORBIDDEN, detail="Insufficient permissions")
     try:
-        return resubmit_daily_report(db, report_id, payload, current_user.id)
+        return resubmit_daily_report(db, report_id, payload, current_user)
     except ValueError as exc:
         raise HTTPException(status_code=http_status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
 

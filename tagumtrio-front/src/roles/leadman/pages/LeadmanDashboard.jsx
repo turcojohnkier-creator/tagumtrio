@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react'
-import { ChevronRight, Plus, ScanLine, X } from 'lucide-react'
+import { ChevronRight, FileText, Plus, X } from 'lucide-react'
 import { Link } from 'react-router-dom'
 import useAttendance, { formatSessionTime } from '../../../shared/hooks/useAttendance'
 import { useAuth } from '../../../context/auth-context'
@@ -14,7 +14,7 @@ import EmptyState from '../../../shared/ui/EmptyState'
 import ReportDetailModal from '../../../shared/reports/ReportDetailModal'
 import PrintableReport from '../../../shared/reports/PrintableReport'
 import { buildReportEntry } from '../../../shared/reports/build-report-entry'
-import { getStatusLabel, getStatusVariant } from '../../../shared/reports/report-status'
+import { getStatusLabel, getStatusVariant, submissionMessage } from '../../../shared/reports/report-status'
 import { formatProductWithUnit } from '../../../lib/units'
 import { toManilaDateKey } from '../../../lib/datetime'
 
@@ -93,7 +93,8 @@ export default function LeadmanDashboard() {
 
   const canCreate = attendanceOpen && scanCandidates.length > 0
 
-  // Confirm & Submit in the form sends the report straight for verification.
+  // Confirm & Submit in the form sends the report on right away (to the next
+  // department, or straight to production in-charge — see submissionMessage).
   // Throwing keeps the form open and shows the error in its review window.
   async function handleCreate(payloads) {
     const list = Array.isArray(payloads) ? payloads : [payloads]
@@ -103,15 +104,12 @@ export default function LeadmanDashboard() {
     const totalAmount = entries.reduce((sum, entry) => sum + Number(entry.amount || 0), 0)
     const summary = `Consolidated report • ${entries.length} rows • ${totalPieces} crates/pieces • ₱${totalAmount.toLocaleString()}`
 
-    await submitDailyReport(selectedDepartment, today, user?.id || null, user?.name || null, summary, entries)
+    const result = await submitDailyReport(selectedDepartment, today, user?.id || null, user?.name || null, summary, entries)
 
     setCreating(false)
-    const nextDepartment = entries[0]?.targetDepartment
     dialog.success({
       title: 'Report submitted',
-      message: nextDepartment
-        ? `The report was sent to ${nextDepartment} for verification.`
-        : 'The report was submitted for verification.',
+      message: submissionMessage(result, entries[0]?.targetDepartment),
     })
   }
 
@@ -134,8 +132,8 @@ export default function LeadmanDashboard() {
       />
 
       <Card>
-        <SectionTitle icon={ScanLine} hint="Tap + to create a report. Workers marked present are included automatically, and the report is sent for verification right away.">
-          Create Report
+        <SectionTitle icon={FileText} hint="Tap + to create a report. Workers marked present are included automatically, and the report is sent on to the next step right away.">
+          Reports
         </SectionTitle>
 
         {attendanceNotice ? (

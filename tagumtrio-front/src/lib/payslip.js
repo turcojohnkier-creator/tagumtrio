@@ -1,4 +1,4 @@
-import { PAY_WEEK_START_DAY } from '../constants/payslip'
+import { DEDUCTION_ROWS, PAY_WEEK_START_DAY } from '../constants/payslip'
 import { addDays, endOfPayWeek, formatDateKey, formatPayPeriod, parseDateKey, startOfPayWeek } from './datetime'
 
 function workDateKey(report) {
@@ -47,12 +47,51 @@ export function groupPayslipWeeks(reports = [], employeeId = null) {
     .sort((a, b) => (a.key < b.key ? 1 : -1))
 }
 
+// Round to centavos so sums of typed amounts don't drift (0.1 + 0.2).
+function toCentavos(value) {
+  return Math.round(Number(value || 0) * 100) / 100
+}
+
+/** Sum of every deduction line on one HR deduction record (null = none). */
+export function sumDeductions(deduction) {
+  return toCentavos(DEDUCTION_ROWS.reduce((sum, row) => sum + Number(deduction?.[row.key] || 0), 0))
+}
+
+/**
+ * The company-wide SSS / PHIC / Pag-IBIG in effect for the pay week starting
+ * `weekKey`: the latest version whose effectiveFrom is on or before it.
+ * Weeks before HR first set them get nothing.
+ */
+export function insuranceForWeek(history = [], weekKey) {
+  let match = null
+  ;(Array.isArray(history) ? history : []).forEach((version) => {
+    if (version?.effectiveFrom && version.effectiveFrom <= weekKey && (!match || version.effectiveFrom > match.effectiveFrom)) {
+      match = version
+    }
+  })
+  return { sss: Number(match?.sss || 0), phic: Number(match?.phic || 0), pagibig: Number(match?.pagibig || 0) }
+}
+
+/**
+ * Attach each week's deductions and the resulting net pay: the company-wide
+ * insurance in effect that week plus the employee's own record for it
+ * (cash advance, loans, other) from the deductions endpoint.
+ */
+export function withDeductions(weeks = [], deductions = [], insuranceHistory = []) {
+  const byWeek = new Map((Array.isArray(deductions) ? deductions : []).map((item) => [item.weekStart, item]))
+  return weeks.map((week) => {
+    const deduction = { ...(byWeek.get(week.key) || {}), ...insuranceForWeek(insuranceHistory, week.key) }
+    const totalDeductions = sumDeductions(deduction)
+    return { ...week, deduction, totalDeductions, net: toCentavos(week.pakyawan - totalDeductions) }
+  })
+}
+
 /**
  * Everything the printed payslip shows for one pay week: each of the 7 days
  * with what the employee earned that day (from GM-approved piece-rate work),
- * and the week's total. The slip only prints lines the system computes.
+ * the gross, that week's deductions (insurance + the employee's own), and the net pay.
  */
-export function buildPayslip(week) {
+export function buildPayslip(week, deduction = week?.deduction) {
   const start = week?.key
   const byDay = new Map()
   ;(week?.entries || []).forEach((entry) => {
@@ -66,10 +105,17 @@ export function buildPayslip(week) {
     })
     : []
 
+  const gross = toCentavos(days.reduce((sum, day) => sum + day.amount, 0))
+  const deductions = DEDUCTION_ROWS.map((row) => ({ key: row.key, label: row.label, amount: Number(deduction?.[row.key] || 0) }))
+  const totalDeductions = sumDeductions(deduction)
+
   return {
     period: start ? formatPayPeriod(start) : '',
     days,
-    total: days.reduce((sum, day) => sum + day.amount, 0),
+    gross,
+    deductions,
+    totalDeductions,
+    net: toCentavos(gross - totalDeductions),
   }
 }
 

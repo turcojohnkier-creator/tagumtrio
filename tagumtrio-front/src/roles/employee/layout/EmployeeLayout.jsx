@@ -1,13 +1,13 @@
 import { Navigate, Outlet } from 'react-router-dom'
-import { Bell, CalendarClock, FileText, History, LayoutDashboard, Megaphone, Settings } from 'lucide-react'
+import { Bell, CalendarClock, FileText, History, Megaphone, Settings } from 'lucide-react'
 import { useAuth } from '../../../context/auth-context'
 import { useAppData } from '../../../context/app-data-context'
 import PageTransition from '../../../shared/ui/PageTransition'
 import AppShell from '../../../shared/layout/AppShell'
 
 const navItemDefs = [
-  { name: 'Overview', href: '/app/portal', icon: LayoutDashboard, end: true },
-  { name: 'Announcements', href: '/app/portal/announcements', icon: Megaphone, notificationType: 'announcement_new' },
+  // Announcements is the employee's home page.
+  { name: 'Announcements', href: '/app/portal', icon: Megaphone, end: true, notificationType: 'announcement_new' },
   { name: 'Leave', href: '/app/portal/leaves', icon: CalendarClock, notificationType: 'leave_request_status' },
   { name: 'Payslips', href: '/app/portal/payslips', icon: FileText, notificationType: 'payslip_released' },
   { name: 'History', href: '/app/portal/history', icon: History },

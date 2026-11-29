@@ -253,7 +253,12 @@ export default function ProductionDashboard() {
     }
   }
 
-  const reportCards = useMemo(() => buildReportCards(reports), [reports])
+  // Only leadman-verified reports belong here, so the department filter and the
+  // list never show a report that is still waiting for the next leadman.
+  const reportCards = useMemo(
+    () => buildReportCards((Array.isArray(reports) ? reports : []).filter((report) => isVerifiedReportStatus(report.status))),
+    [reports]
+  )
   const departments = useMemo(() => {
     return ['All Departments', ...Array.from(new Set(reportCards.map((report) => report.department).filter(Boolean))).sort()]
   }, [reportCards])

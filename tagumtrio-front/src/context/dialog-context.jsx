@@ -45,7 +45,11 @@ function DialogModal({ dialog, onCancel, onConfirm, onClose }) {
             </button>
           </div>
 
-          <p className="mt-4 text-sm leading-6 text-slate-700">{dialog.message}</p>
+          {typeof dialog.message === 'string' ? (
+            <p className="mt-4 text-sm leading-6 text-slate-700">{dialog.message}</p>
+          ) : (
+            <div className="mt-4 text-sm leading-6 text-slate-700">{dialog.message}</div>
+          )}
 
           <div className="mt-6 flex items-center justify-end gap-3">
             {isConfirm ? (

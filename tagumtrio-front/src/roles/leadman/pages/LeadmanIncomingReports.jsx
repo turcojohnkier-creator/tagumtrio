@@ -12,6 +12,7 @@ import { extractNote } from '../../../shared/reports/report-entry-utils'
 import DailyReportTable from '../../../shared/reports/DailyReportTable'
 import ReportEntryForm from '../components/ReportEntryForm'
 import ReturnTrail from '../../../shared/reports/ReturnTrail'
+import { submissionMessage } from '../../../shared/reports/report-status'
 import PageHeader from '../../../shared/ui/PageHeader'
 import Button from '../../../shared/ui/Button'
 import Badge from '../../../shared/ui/Badge'
@@ -456,7 +457,7 @@ export default function LeadmanIncomingReports() {
     if (list.length === 0) return
     const batchCapturedAt = new Date().toISOString()
     const entries = buildEntriesFromPayloads(list, batchCapturedAt)
-    await resubmitDailyReport(resubmitting.report.id, {
+    const result = await resubmitDailyReport(resubmitting.report.id, {
       department: list[0].department,
       targetDepartment: list[0].targetDepartment,
       summary: list[0].notes,
@@ -464,6 +465,10 @@ export default function LeadmanIncomingReports() {
     })
     setResubmitting(null)
     loadMyRejected()
+    dialog.success({
+      title: 'Report resubmitted',
+      message: submissionMessage(result, list[0].targetDepartment),
+    })
   }
 
   function selectTab(tab) {

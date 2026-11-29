@@ -15,7 +15,7 @@ export default function ViewPayslip() {
   const [searchParams, setSearchParams] = useSearchParams()
   const navigate = useNavigate()
   const { user } = useAuth()
-  const { weeks, loading, error } = usePayslipWeeks(user?.id)
+  const { weeks, loading, error, deductionsError } = usePayslipWeeks(user?.id)
 
   const index = useMemo(() => weeks.findIndex((week) => week.key === id), [weeks, id])
   const week = index >= 0 ? weeks[index] : null
@@ -58,7 +58,10 @@ export default function ViewPayslip() {
         <div>
           <button onClick={goBack} className="mb-3 inline-flex items-center gap-2 text-sm text-zinc-600 hover:text-zinc-900"><ArrowLeft className="h-4 w-4" /> Back to payslips</button>
           <h2 className="font-heading text-2xl font-bold text-zinc-900">Payslip</h2>
-          <p className="mt-1 text-sm text-zinc-500">{week.label} · Total <span className="font-semibold text-emerald-700">₱{formatPayAmount(week.pakyawan)}</span></p>
+          <p className="mt-1 text-sm text-zinc-500">
+            {week.label} · Gross ₱{formatPayAmount(week.pakyawan)} · Deductions ₱{formatPayAmount(week.totalDeductions)} · Net <span className="font-semibold text-emerald-700">₱{formatPayAmount(week.net)}</span>
+          </p>
+          {deductionsError ? <p className="mt-1 text-xs text-amber-700">{deductionsError}</p> : null}
         </div>
         <div className="flex flex-wrap items-center gap-2">
           <Button variant="secondary" disabled={!olderWeek} onClick={() => navigate(`/app/portal/payslips/${olderWeek.key}`)} aria-label="Previous week">

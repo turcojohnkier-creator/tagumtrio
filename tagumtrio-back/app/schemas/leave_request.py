@@ -28,6 +28,23 @@ class LeaveRequestPublic(BaseModel):
     approved_by: int | None = Field(default=None, alias="approvedBy")
     approved_at: datetime | None = Field(default=None, alias="approvedAt")
     note: str | None = None
+    history: list[dict] = Field(default_factory=list)
 
     class Config:
         from_attributes = True
+
+
+class LeavePolicy(BaseModel):
+    """Company-wide leave allowance, set by HR."""
+    monthly_leave_days: int = Field(..., alias="monthlyLeaveDays")
+    max_days_per_request: int = Field(..., alias="maxDaysPerRequest")
+
+    class Config:
+        populate_by_name = True
+
+
+class LeavePolicyUpdate(BaseModel):
+    monthly_leave_days: int = Field(..., alias="monthlyLeaveDays", ge=0, le=31)
+
+    class Config:
+        populate_by_name = True

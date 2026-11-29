@@ -22,11 +22,11 @@ const ProductionReturnedReports = lazy(() => import('./roles/production/pages/Pr
 // GMOversight removed — GMOverview will be the main GM entry
 const HRCreateAccount = lazy(() => import('./roles/hr/pages/HRCreateAccount'))
 const HREmployeeDirectory = lazy(() => import('./roles/hr/pages/EmployeeDirectory'))
+const HRPayslipDeductions = lazy(() => import('./roles/hr/pages/PayslipDeductions'))
 const GMEmployeeManagement = lazy(() => import('./roles/gm/pages/EmployeeManagement'))
 const GMAnnouncements = lazy(() => import('./roles/gm/pages/Announcements'))
 const GMRateManagement = lazy(() => import('./roles/gm/pages/RateManagement'))
 const GMOverview = lazy(() => import('./roles/gm/pages/GMOverview'))
-const EmployeeDashboard = lazy(() => import('./roles/employee/pages/EmployeeDashboard'))
 const Announcements = lazy(() => import('./shared/pages/Announcements'))
 const MyLeaves = lazy(() => import('./roles/employee/pages/MyLeaves'))
 const MyPayslips = lazy(() => import('./roles/employee/pages/MyPayslips'))
@@ -56,8 +56,9 @@ export default function App() {
                 <Route path="/" element={<Landing />} />
 
                 <Route path="/app/portal/*" element={<EmployeeLayout />}>
-                  <Route index element={<EmployeeDashboard />} />
-                  <Route path="announcements" element={<Announcements />} />
+                  {/* Announcements is the employee home page; the old path redirects there. */}
+                  <Route index element={<Announcements />} />
+                  <Route path="announcements" element={<Navigate to="/app/portal" replace />} />
                   <Route path="leaves" element={<MyLeaves />} />
                   <Route path="payslips" element={<MyPayslips />} />
                   <Route path="payslips/:id" element={<ViewPayslip />} />
@@ -79,6 +80,7 @@ export default function App() {
                   <Route path="hr" element={<Navigate to="/app/hr/employees" replace />} />
                   <Route path="hr/create-account" element={<HRCreateAccount />} />
                   <Route path="hr/employees" element={<HREmployeeDirectory />} />
+                  <Route path="hr/deductions" element={<HRPayslipDeductions />} />
                   <Route path="gm/employees" element={<GMEmployeeManagement />} />
                   <Route path="gm/announcements" element={<GMAnnouncements />} />
                   <Route path="gm/rates" element={<GMRateManagement />} />

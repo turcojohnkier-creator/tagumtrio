@@ -12,7 +12,7 @@ from app.services.notification_service import notify_role
 
 
 ANNOUNCEMENT_LINKS = {
-    "employee": "/app/portal/announcements",
+    "employee": "/app/portal",
     "leadman": "/app/leadman/announcements",
     "production_incharge": "/app/announcements",
 }

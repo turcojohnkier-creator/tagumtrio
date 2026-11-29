@@ -18,6 +18,18 @@ export function returnLabel(entry, t) {
   return t('report.return.by_unknown', 'Returned')
 }
 
+// Success message after a leadman (re)submits a report. A leadman who also
+// handles the next department skips that verification step: the backend marks
+// the report verified and sends it straight to production in-charge.
+export function submissionMessage(report, nextDepartment) {
+  const next = nextDepartment || report?.targetDepartment
+  if (next && normalizeStatus(report?.status) === 'leadman_verified') {
+    return `You also handle ${next}, so the report was marked verified and sent straight to the Production In-Charge.`
+  }
+  if (next) return `The report was sent to ${next} for verification.`
+  return 'The report was sent to the Production In-Charge.'
+}
+
 // Unique names of the leadmen who submitted these reports, e.g. for a bundle card.
 export function getSubmitterNames(reports = []) {
   return Array.from(new Set(

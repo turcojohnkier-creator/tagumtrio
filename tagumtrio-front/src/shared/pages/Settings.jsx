@@ -1,9 +1,11 @@
 import { useRef, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { AlertCircle, Camera, Database, Download, Eye, EyeOff, KeyRound, Lock, LogOut, Trash2, Upload, UserCircle2 } from 'lucide-react'
+import { AlertCircle, CalendarDays, Camera, Database, Download, Eye, EyeOff, KeyRound, Lock, LogOut, Minus, Plus, Trash2, Upload, UserCircle2 } from 'lucide-react'
 import { useAuth } from '../../context/auth-context'
 import { useDialog } from '../../context/dialog-context'
-import { changePasswordApi, deleteAvatarApi, downloadDatabaseBackupApi, restoreDatabaseApi, uploadAvatarApi } from '../../lib/api'
+import { changePasswordApi, deleteAvatarApi, downloadDatabaseBackupApi, restoreDatabaseApi, updateLeavePolicyApi, uploadAvatarApi } from '../../lib/api'
+import { MAX_MONTHLY_LEAVE_DAYS } from '../../lib/leave'
+import useLeavePolicy from '../hooks/useLeavePolicy'
 import { makeAvatarDataUrl } from '../../lib/image'
 import { formatRole } from '../../lib/roles'
 import PageHeader from '../ui/PageHeader'
@@ -133,6 +135,86 @@ function DatabaseBackupCard({ t, dialog }) {
           {busy === 'restore' ? t('settings.backup_restoring', 'Restoring…') : t('settings.backup_restore', 'Restore from file')}
         </Button>
       </div>
+    </Card>
+  )
+}
+
+// HR only: how many leave days every employee gets per month.
+function LeaveAllowanceCard({ t, dialog }) {
+  const { monthlyLeaveDays, maxDaysPerRequest, loaded, setPolicy } = useLeavePolicy()
+  const [draft, setDraft] = useState(null) // null = not edited, show the saved number
+  const [saving, setSaving] = useState(false)
+
+  const value = draft ?? String(monthlyLeaveDays)
+  const parsed = Number(value)
+  const valid = value.trim() !== '' && Number.isInteger(parsed) && parsed >= 0 && parsed <= MAX_MONTHLY_LEAVE_DAYS
+  const changed = valid && parsed !== monthlyLeaveDays
+
+  function step(delta) {
+    const base = Number.isInteger(parsed) ? parsed : monthlyLeaveDays
+    setDraft(String(Math.max(0, Math.min(MAX_MONTHLY_LEAVE_DAYS, base + delta))))
+  }
+
+  async function handleSave(event) {
+    event.preventDefault()
+    if (!changed || saving) return
+    setSaving(true)
+    try {
+      const result = await updateLeavePolicyApi(parsed)
+      setPolicy({ monthlyLeaveDays: Number(result?.monthlyLeaveDays ?? parsed), maxDaysPerRequest: Number(result?.maxDaysPerRequest ?? maxDaysPerRequest) })
+      setDraft(null)
+      dialog.success({
+        title: t('settings.leave_saved', 'Leave allowance updated'),
+        message: `${t('settings.leave_saved_message', 'Employees now get')} ${parsed} ${parsed === 1 ? t('settings.leave_day', 'leave day') : t('settings.leave_days', 'leave days')} ${t('settings.leave_per_month', 'per month')}.`,
+      })
+    } catch (error) {
+      dialog.error({ title: t('settings.leave_save_failed', 'Could not save'), message: error.message })
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  const stepButton = 'inline-flex h-10 w-10 items-center justify-center rounded-lg border border-zinc-200 bg-white text-zinc-700 transition-colors hover:bg-zinc-50 disabled:cursor-not-allowed disabled:opacity-50'
+
+  return (
+    <Card>
+      <SectionTitle
+        icon={CalendarDays}
+        hint={t('settings.leave_hint', `How many leave days each employee can use per month. It applies to everyone and resets on the 1st. One request still covers at most ${maxDaysPerRequest} days in a row. Set 0 to stop leave requests.`)}
+      >
+        {t('settings.leave_title', 'Leave allowance')}
+      </SectionTitle>
+      <form onSubmit={handleSave} className="flex flex-col gap-3 sm:flex-row sm:items-end">
+        <div>
+          <label htmlFor="monthly-leave-days" className="text-sm text-zinc-700">{t('settings.leave_label', 'Leave days per month')}</label>
+          <div className="mt-1.5 flex items-center gap-2">
+            <button type="button" className={stepButton} onClick={() => step(-1)} disabled={!loaded || saving || parsed <= 0} aria-label={t('settings.leave_decrease', 'Decrease')}>
+              <Minus className="h-4 w-4" />
+            </button>
+            <input
+              id="monthly-leave-days"
+              type="number"
+              inputMode="numeric"
+              min={0}
+              max={MAX_MONTHLY_LEAVE_DAYS}
+              step={1}
+              value={value}
+              disabled={!loaded || saving}
+              onChange={(event) => setDraft(event.target.value)}
+              className="h-10 w-20 rounded-lg border border-zinc-200 bg-white px-3 text-center text-sm font-semibold tabular-nums text-zinc-900 outline-none focus:border-emerald-500 focus:ring-2 focus:ring-emerald-500/20 disabled:bg-zinc-50"
+            />
+            <button type="button" className={stepButton} onClick={() => step(1)} disabled={!loaded || saving || parsed >= MAX_MONTHLY_LEAVE_DAYS} aria-label={t('settings.leave_increase', 'Increase')}>
+              <Plus className="h-4 w-4" />
+            </button>
+          </div>
+        </div>
+        <Button type="submit" disabled={!changed || saving} className="w-full sm:w-auto">
+          {saving ? t('settings.leave_saving', 'Saving…') : t('settings.leave_save', 'Save')}
+        </Button>
+      </form>
+      {!valid ? (
+        <p className="mt-2 text-sm text-rose-600">{t('settings.leave_invalid', `Enter a whole number from 0 to ${MAX_MONTHLY_LEAVE_DAYS}.`)}</p>
+      ) : null}
     </Card>
   )
 }
@@ -325,6 +407,8 @@ export default function Settings() {
           </Button>
         </form>
       </Card>
+
+      {user?.role === 'hr' || user?.role === 'admin' ? <LeaveAllowanceCard t={t} dialog={dialog} /> : null}
 
       {user?.role === 'gm' ? <DatabaseBackupCard t={t} dialog={dialog} /> : null}
 

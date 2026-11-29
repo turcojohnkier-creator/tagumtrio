@@ -80,7 +80,53 @@ def _notify_ready_to_compile(db: Session, record: DailyReport) -> None:
     )
 
 
-def create_daily_report(db: Session, payload: DailyReportCreate) -> DailyReportPublic:
+def _handles_department(user, department: str | None) -> bool:
+    """True when `user` is a leadman assigned to `department` (multi-department
+    `departments` or the older single `department` field, ignoring case)."""
+    if user is None or getattr(user, 'role', None) != 'leadman':
+        return False
+    wanted = str(department or '').strip().lower()
+    if not wanted:
+        return False
+    assigned = list(getattr(user, 'departments', None) or [])
+    if getattr(user, 'department', None):
+        assigned.append(user.department)
+    return wanted in {str(name).strip().lower() for name in assigned if name}
+
+
+def _route_new_submission(db: Session, record: DailyReport, actor, resubmitted: bool = False) -> None:
+    """Send a newly (re)submitted report to its next stage.
+
+    - The submitting leadman also handles the next department: verifying it
+      would be a step with themselves, so it is marked verified right away
+      and goes straight to production in-charge.
+    - Otherwise it waits for the next department's leadman to verify/reject.
+    - No next department (chain end): straight to compile.
+    """
+    if record.target_department and _handles_department(actor, record.target_department):
+        record.status = 'leadman_verified'
+        record.verified_by = actor.id
+        record.verified_at = datetime.now(timezone.utc)
+        db.add(record)
+        db.commit()
+        db.refresh(record)
+        _notify_ready_to_compile(db, record)
+    elif record.target_department:
+        prefix = "A resubmitted report" if resubmitted else "A report"
+        notify_leadmen_for_department(
+            db,
+            record.target_department,
+            "daily_report_incoming",
+            "New report awaiting verification",
+            f"{prefix} from {record.department} is awaiting {record.target_department}'s verification.",
+            _leadman_link("incoming", record.target_department),
+        )
+    else:
+        # End of the department chain: no verification step, straight to compile.
+        _notify_ready_to_compile(db, record)
+
+
+def create_daily_report(db: Session, payload: DailyReportCreate, actor=None) -> DailyReportPublic:
     report_id = _make_id('DR')
     entries = [e.model_dump() if hasattr(e, 'model_dump') else e for e in (payload.entries or [])]
     record = DailyReport(
@@ -98,20 +144,15 @@ def create_daily_report(db: Session, payload: DailyReportCreate) -> DailyReportP
     db.commit()
     db.refresh(record)
 
-    if record.target_department:
-        notify_leadmen_for_department(
-            db,
-            record.target_department,
-            "daily_report_incoming",
-            "New report awaiting verification",
-            f"A report from {record.department} is awaiting {record.target_department}'s verification.",
-            _leadman_link("incoming", record.target_department),
-        )
-    else:
-        # End of the department chain: no verification step, straight to compile.
-        _notify_ready_to_compile(db, record)
-
+    _route_new_submission(db, record, actor)
     return _to_public(record)
+
+
+# What production in-charge may see: reports that passed the next leadman's
+# verification (or skipped it) and are now in production's / the GM's hands.
+# Not 'submitted' (still waiting for the next leadman), 'rejected' (sent back
+# by that leadman) or 'returned' (sent back to the leadman to fix).
+PRODUCTION_VISIBLE_STATUSES = {'leadman_verified', 'compiled', 'gm_submitted', 'gm_returned', 'approved'}
 
 
 def list_daily_reports(
@@ -119,8 +160,11 @@ def list_daily_reports(
     department: str | list[str] | None = None,
     report_date: str | None = None,
     target_department: str | None = None,
+    statuses: set[str] | None = None,
 ) -> list[DailyReportPublic]:
     query = db.query(DailyReport)
+    if statuses is not None:
+        query = query.filter(DailyReport.status.in_(list(statuses)))
     if department:
         if isinstance(department, list):
             query = query.filter(DailyReport.department.in_(department))
@@ -247,13 +291,13 @@ def update_daily_report(db: Session, report_id: str, payload: DailyReportUpdate,
     return _to_public(record)
 
 
-def resubmit_daily_report(db: Session, report_id: str, payload: DailyReportResubmit, current_user_id: int | None) -> DailyReportPublic:
+def resubmit_daily_report(db: Session, report_id: str, payload: DailyReportResubmit, actor) -> DailyReportPublic:
     record = db.query(DailyReport).filter(DailyReport.id == report_id).first()
     if record is None:
         raise ValueError("Daily report not found")
     if record.status not in RESUBMITTABLE_STATUSES:
         raise ValueError("Only rejected or returned reports can be resubmitted")
-    if record.submitted_by != current_user_id:
+    if record.submitted_by != getattr(actor, 'id', None):
         raise ValueError("Only the original submitting leadman can resubmit this report")
 
     record.department = payload.department
@@ -276,18 +320,7 @@ def resubmit_daily_report(db: Session, report_id: str, payload: DailyReportResub
     db.commit()
     db.refresh(record)
 
-    if record.target_department:
-        notify_leadmen_for_department(
-            db,
-            record.target_department,
-            "daily_report_incoming",
-            "New report awaiting verification",
-            f"A resubmitted report from {record.department} is awaiting {record.target_department}'s verification.",
-            _leadman_link("incoming", record.target_department),
-        )
-    else:
-        _notify_ready_to_compile(db, record)
-
+    _route_new_submission(db, record, actor, resubmitted=True)
     return _to_public(record)
 
 

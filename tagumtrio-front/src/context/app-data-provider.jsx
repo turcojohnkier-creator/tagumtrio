@@ -6,6 +6,8 @@ import { DEPARTMENTS } from '../constants/departments'
 import { buildDepartmentReportSummary } from '../constants/department-report-fields'
 import { toManilaDateKey } from '../lib/datetime'
 import { buildReportEntry } from '../shared/reports/build-report-entry'
+import ReassignmentSummary from '../shared/ui/ReassignmentSummary'
+import { groupReassignments } from '../lib/reassignments'
 
 // Local storage keys and defaults
 const STORAGE_KEY = 'triops-app-data-state'
@@ -17,7 +19,9 @@ import {
   fetchProductionApi,
   submitLeaveRequestApi,
   fetchLeaveRequestsApi,
+  forwardLeaveRequestApi,
   approveLeaveRequestApi,
+  grantLeaveRequestApi,
   rejectLeaveRequestApi,
   submitDailyReportApi,
   updateDailyReportApi,
@@ -371,10 +375,19 @@ export function AppDataProvider({ children }) {
         const unread = await fetchNotificationsApi(true).catch(() => [])
         const items = Array.isArray(unread) ? unread.filter((item) => item.type === reassignmentType) : []
         if (cancelled || items.length === 0) return
-        dialog.success({
-          title: items[0].title || 'Department reassigned',
-          message: items.map((item) => item.message).join(' '),
-        })
+        const messages = items.map((item) => item.message)
+        if (reassignmentType === 'reassignment_leadman' && items.length > 1) {
+          const { groups } = groupReassignments(messages)
+          dialog.success({
+            title: `${items.length} employees reassigned to your ${groups.length > 1 ? 'departments' : 'department'}`,
+            message: <ReassignmentSummary messages={messages} />,
+          })
+        } else {
+          dialog.success({
+            title: items[0].title || 'Department reassigned',
+            message: messages.join(' '),
+          })
+        }
         await markNotificationsReadByTypeApi(reassignmentType).catch(() => {})
         setNotificationCounts((current) => ({ ...current, [reassignmentType]: 0 }))
       } finally {
@@ -549,44 +562,26 @@ export function AppDataProvider({ children }) {
     )
   }
 
-  async function approveLeaveRequest(id, approverId, note) {
-    try {
-      const approved = await approveLeaveRequestApi(id, approverId, { note })
-      setLeaveRequests((current) => current.map((r) => (r.id === id ? { ...r, ...approved, status: 'approved', approvedBy: approved.approvedBy || approverId, approvedAt: approved.approvedAt || new Date().toISOString() } : r)))
-      return approved
-    } catch (error) {
-      throw error
+  // One step of Employee -> HR -> GM -> HR. The server answers with the updated
+  // request (new status and history), which replaces the local copy.
+  function leaveStep(stepApi) {
+    return async (id, note) => {
+      const updated = await stepApi(id, { note: note || null })
+      setLeaveRequests((current) => current.map((r) => (r.id === id ? { ...r, ...updated } : r)))
+      return updated
     }
   }
-
-  // Reject a leave request via API, with optimistic UI update and rollback on error.
-  async function rejectLeaveRequest(id, approverId, note) {
-    const prev = leaveRequests.slice()
-    const optimistic = {
-      id,
-      status: 'rejected',
-      approvedBy: approverId || null,
-      approvedAt: new Date().toISOString(),
-      note: note || null,
-    }
-    setLeaveRequests((current) => current.map((r) => (r.id === id ? { ...r, ...optimistic } : r)))
-    try {
-      const rejected = await rejectLeaveRequestApi(id, approverId, { note })
-      setLeaveRequests((current) => current.map((r) => (r.id === id ? { ...r, ...rejected, status: rejected.status || 'rejected' } : r)))
-      return rejected
-    } catch (error) {
-      // rollback optimistic update
-      setLeaveRequests(prev)
-      throw error
-    }
-  }
+  const forwardLeaveRequest = leaveStep(forwardLeaveRequestApi) // HR -> GM
+  const approveLeaveRequest = leaveStep(approveLeaveRequestApi) // GM approves
+  const grantLeaveRequest = leaveStep(grantLeaveRequestApi) // HR grants it
+  const rejectLeaveRequest = leaveStep(rejectLeaveRequestApi) // HR or GM rejects
 
   async function submitLeaveRequest(record) {
     const tempId = `LEAVE-${Date.now()}`
     const payload = {
       id: tempId,
       ...record,
-      status: 'pending',
+      status: 'pending_hr',
       requestedAt: new Date().toISOString(),
     }
     setLeaveRequests((cur) => [payload, ...cur])
@@ -924,7 +919,9 @@ export function AppDataProvider({ children }) {
       value={{
         leaveRequests,
         submitLeaveRequest,
+        forwardLeaveRequest,
         approveLeaveRequest,
+        grantLeaveRequest,
         addReportEntry,
         clearAll,
         getEmployeeDepartment,

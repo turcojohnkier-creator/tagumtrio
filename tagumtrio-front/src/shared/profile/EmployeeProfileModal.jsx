@@ -8,6 +8,7 @@ import { fetchDailyReportsApi, resolveAvatarUrl } from '../../lib/api'
 import { formatDateKey, toManilaDateKey } from '../../lib/datetime'
 import { getEntryDate, getEntryPieces } from '../reports/report-entry-utils'
 import { getStatusLabel, getStatusVariant, normalizeStatus } from '../reports/report-status'
+import { getLeaveStatusLabel, getLeaveStatusVariant, isLeaveInProgress, normalizeLeaveStatus } from '../../lib/leave'
 import { daysUntilPurge } from '../../lib/archive'
 import Button from '../ui/Button'
 import Badge from '../ui/Badge'
@@ -19,7 +20,6 @@ const RECENT_LEAVE_LIMIT = 3
 // Reports in these states never become pay, so they don't count as work.
 const EXCLUDED_REPORT_STATUSES = new Set(['rejected'])
 
-const LEAVE_VARIANTS = { approved: 'success', pending: 'warning', rejected: 'danger' }
 
 function formatDate(value) {
   if (!value) return '—'
@@ -134,8 +134,9 @@ export default function EmployeeProfileModal({ employee, onClose, onToggleActive
     [getEmployeeLeaveRequests, id, isEmployeeRole]
   )
 
+  // "pending" counts every request still moving through HR -> GM -> HR.
   const leaveCounts = useMemo(() => leaveRequests.reduce((counts, request) => {
-    const status = normalizeStatus(request.status)
+    const status = isLeaveInProgress(request.status) ? 'pending' : normalizeLeaveStatus(request.status)
     counts[status] = (counts[status] || 0) + 1
     return counts
   }, {}), [leaveRequests])
@@ -319,7 +320,7 @@ export default function EmployeeProfileModal({ employee, onClose, onToggleActive
 
                   <SectionCard title="Leave requests" icon={CalendarCheck}>
                     <div className="grid grid-cols-3 gap-3">
-                      <StatTile label="Pending" value={leaveCounts.pending || 0} />
+                      <StatTile label="In progress" value={leaveCounts.pending || 0} />
                       <StatTile label="Approved" value={leaveCounts.approved || 0} />
                       <StatTile label="Rejected" value={leaveCounts.rejected || 0} />
                     </div>
@@ -328,7 +329,6 @@ export default function EmployeeProfileModal({ employee, onClose, onToggleActive
                     ) : (
                       <ul className="mt-4 divide-y divide-zinc-100 rounded-lg border border-zinc-200">
                         {leaveRequests.slice(0, RECENT_LEAVE_LIMIT).map((request) => {
-                          const status = normalizeStatus(request.status)
                           const start = request.startDate ? String(request.startDate).slice(0, 10) : ''
                           const end = request.endDate ? String(request.endDate).slice(0, 10) : ''
                           const range = start && end && end !== start
@@ -340,7 +340,7 @@ export default function EmployeeProfileModal({ employee, onClose, onToggleActive
                                 <div className="text-sm font-medium text-zinc-900">{titleCase(request.leaveType) || 'Leave'}</div>
                                 <div className="mt-0.5 text-xs text-zinc-500">{range}</div>
                               </div>
-                              <Badge variant={LEAVE_VARIANTS[status] || 'neutral'}>{titleCase(status) || 'Unknown'}</Badge>
+                              <Badge variant={getLeaveStatusVariant(request.status)}>{getLeaveStatusLabel(request.status)}</Badge>
                             </li>
                           )
                         })}

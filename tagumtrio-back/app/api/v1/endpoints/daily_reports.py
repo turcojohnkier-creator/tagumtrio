@@ -15,6 +15,7 @@ from app.services.daily_report_service import (
     PRODUCTION_VISIBLE_STATUSES,
     RETURN_RULES,
     approve_daily_report,
+    for_viewer,
     return_daily_report,
     create_daily_report,
     list_daily_reports,
@@ -36,7 +37,7 @@ def post_daily_report(payload: DailyReportCreate, db: Session = Depends(get_db),
     # any authenticated leadman/production/hr can submit
     if current_user.role not in {"leadman", "production_incharge", "hr", "admin", "gm"}:
         raise HTTPException(status_code=403, detail="Insufficient permissions")
-    return create_daily_report(db, payload, current_user)
+    return for_viewer(create_daily_report(db, payload, current_user), current_user)
 
 
 @router.get("", response_model=list[DailyReportPublic])
@@ -50,17 +51,17 @@ def get_daily_reports(
     # Production in-charge only ever sees reports the next leadman has verified;
     # ones still waiting for (or rejected at) that step stay out of their UI.
     if current_user.role == "production_incharge":
-        return list_daily_reports(
+        return for_viewer(list_daily_reports(
             db,
             department=department,
             report_date=report_date,
             target_department=target_department,
             statuses=PRODUCTION_VISIBLE_STATUSES,
-        )
+        ), current_user)
 
     # hr/admin/gm list all; leadman constrained by department(s)
     if current_user.role in {"hr", "admin", "gm"}:
-        return list_daily_reports(db, department=department, report_date=report_date, target_department=target_department)
+        return for_viewer(list_daily_reports(db, department=department, report_date=report_date, target_department=target_department), current_user)
 
     if current_user.role == 'leadman':
         allowed_departments = [d for d in (current_user.departments or []) if d] or ([current_user.department] if current_user.department else [])
@@ -78,7 +79,7 @@ def get_daily_reports(
         return list_daily_reports(db, department=allowed_departments, report_date=report_date)
 
     if current_user.role == 'employee':
-        return list_daily_reports_for_employee(db, current_user.id)
+        return for_viewer(list_daily_reports_for_employee(db, current_user.id), current_user)
 
     raise HTTPException(status_code=403, detail="Insufficient permissions")
 
@@ -92,7 +93,7 @@ def get_report_history(
     # Each role sees the reports it personally took part in (see list_report_history).
     if current_user.role not in HISTORY_ROLES:
         raise HTTPException(status_code=http_status.HTTP_403_FORBIDDEN, detail="Insufficient permissions")
-    return list_report_history(db, current_user, limit=limit)
+    return for_viewer(list_report_history(db, current_user, limit=limit), current_user)
 
 
 @router.patch("/{report_id}", response_model=DailyReportPublic)
@@ -126,7 +127,7 @@ def patch_daily_report(report_id: str, payload: DailyReportUpdate, db: Session =
             raise HTTPException(status_code=http_status.HTTP_400_BAD_REQUEST, detail="Only compiled or GM-returned reports can be sent to the GM")
 
     try:
-        return update_daily_report(db, report_id, payload, actor_id=current_user.id, actor_name=current_user.name)
+        return for_viewer(update_daily_report(db, report_id, payload, actor_id=current_user.id, actor_name=current_user.name), current_user)
     except ValueError as exc:
         raise HTTPException(status_code=http_status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
 
@@ -136,7 +137,7 @@ def patch_resubmit_daily_report(report_id: str, payload: DailyReportResubmit, db
     if current_user.role != "leadman":
         raise HTTPException(status_code=http_status.HTTP_403_FORBIDDEN, detail="Insufficient permissions")
     try:
-        return resubmit_daily_report(db, report_id, payload, current_user)
+        return for_viewer(resubmit_daily_report(db, report_id, payload, current_user), current_user)
     except ValueError as exc:
         raise HTTPException(status_code=http_status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
 
@@ -147,7 +148,7 @@ def patch_return_daily_report(report_id: str, payload: DailyReportReturn, db: Se
     if current_user.role not in RETURN_RULES:
         raise HTTPException(status_code=http_status.HTTP_403_FORBIDDEN, detail="Only the GM or production in-charge can return a report")
     try:
-        return return_daily_report(db, report_id, payload.reason, current_user)
+        return for_viewer(return_daily_report(db, report_id, payload.reason, current_user), current_user)
     except LookupError as exc:
         raise HTTPException(status_code=http_status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
     except PermissionError as exc:
@@ -162,7 +163,7 @@ def patch_viewed_daily_report(report_id: str, db: Session = Depends(get_db), cur
     if current_user.role != "production_incharge":
         raise HTTPException(status_code=http_status.HTTP_403_FORBIDDEN, detail="Insufficient permissions")
     try:
-        return mark_viewed_by_production(db, report_id, current_user)
+        return for_viewer(mark_viewed_by_production(db, report_id, current_user), current_user)
     except LookupError as exc:
         raise HTTPException(status_code=http_status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
 
@@ -172,7 +173,7 @@ def patch_approve_daily_report(report_id: str, db: Session = Depends(get_db), cu
     if current_user.role != "gm":
         raise HTTPException(status_code=http_status.HTTP_403_FORBIDDEN, detail="Insufficient permissions")
     try:
-        return approve_daily_report(db, report_id, current_user.id)
+        return for_viewer(approve_daily_report(db, report_id, current_user.id), current_user)
     except ValueError as exc:
         raise HTTPException(status_code=http_status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
 

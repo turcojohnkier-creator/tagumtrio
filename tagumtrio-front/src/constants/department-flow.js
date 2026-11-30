@@ -28,3 +28,11 @@ export function getNextDepartmentOptions(department) {
   const resolved = normalizeDepartmentName(department)
   return NEXT_DEPARTMENTS[resolved] || []
 }
+
+// True when some other department sends its reports here, i.e. this
+// department's leadman verifies incoming reports. False for the start of the
+// chain (e.g. Rotary), whose leadman only ever submits.
+export function receivesReports(department) {
+  const resolved = normalizeDepartmentName(department)
+  return Object.values(NEXT_DEPARTMENTS).some((next) => next.includes(resolved))
+}

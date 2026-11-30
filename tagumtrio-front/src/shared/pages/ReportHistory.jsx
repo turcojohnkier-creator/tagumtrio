@@ -7,6 +7,7 @@ import { fetchReportHistoryApi } from '../../lib/api'
 import useLiveRefresh from '../hooks/useLiveRefresh'
 import { formatDateKey } from '../../lib/datetime'
 import { formatProductWithUnit } from '../../lib/units'
+import { receivesReports } from '../../constants/department-flow'
 import { groupBatches, hasMeaningfulEntry } from '../reports/report-entry-utils'
 import { getStatusLabel, getStatusVariant, normalizeStatus } from '../reports/report-status'
 import DailyReportTable from '../reports/DailyReportTable'
@@ -76,6 +77,17 @@ const ROLE_CONFIG = {
       return r.status === 'rejected' ? 'You rejected' : 'You verified'
     },
     activityDate: (r) => (r.involvement === 'verified' ? (r.verifiedAt || r.createdAt) : r.createdAt),
+    amountLabel: () => 'Total amount',
+  },
+  // A leadman whose departments all start the chain (e.g. Rotary): nobody
+  // sends them reports, so they only ever submit — no "Verified by me".
+  leadman_submit_only: {
+    title: 'My Report Activity',
+    description: 'Reports you submitted to the next department, and how far each one has gone.',
+    emptyText: 'Reports you submit will show up here.',
+    hasInvolvementFilter: false,
+    activityLabel: () => 'Submitted',
+    activityDate: (r) => r.createdAt,
     amountLabel: () => 'Total amount',
   },
   production_incharge: {
@@ -210,7 +222,11 @@ export default function ReportHistory() {
   const { user } = useAuth()
   const { formatDateTime, markNotificationsSeen } = useAppData()
   const role = user?.role
-  const config = ROLE_CONFIG[role]
+  const leadmanDepartments = Array.isArray(user?.departments) && user.departments.length > 0
+    ? user.departments
+    : (user?.department ? [user.department] : [])
+  const submitOnly = role === 'leadman' && !leadmanDepartments.some(receivesReports)
+  const config = ROLE_CONFIG[submitOnly ? 'leadman_submit_only' : role]
   const isEmployee = role === 'employee'
 
   const [reports, setReports] = useState([])

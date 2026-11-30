@@ -54,6 +54,31 @@ def _to_public(record: DailyReport) -> DailyReportPublic:
     })
 
 
+def _is_rejection(entry) -> bool:
+    """A return_history entry left by the next department's leadman (a
+    rejection), as opposed to a return by the GM or production in-charge."""
+    return isinstance(entry, dict) and entry.get("byRole") == "leadman"
+
+
+def visible_return_history(history, role: str | None) -> list:
+    """A leadman's rejection note stays between leadmen: the submitter who fixes
+    it and the department that rejected it. Every other role (production
+    in-charge, GM, HR, ...) sees the corrected report as a normal one."""
+    history = list(history or [])
+    if role == 'leadman':
+        return history
+    return [entry for entry in history if not _is_rejection(entry)]
+
+
+def for_viewer(result, user):
+    """Trim the report(s) about to be sent to `user` to what their role may see."""
+    role = getattr(user, 'role', None)
+    reports = result if isinstance(result, list) else [result]
+    for report in reports:
+        report.return_history = visible_return_history(report.return_history, role)
+    return result
+
+
 def _report_label(record: DailyReport) -> str:
     """e.g. "Rotary report for 2026-11-19" — used in notification messages."""
     return f"{record.department} report for {record.report_date}"
@@ -71,8 +96,10 @@ def _leadman_link(tab: str, department: str | None) -> str:
 def _notify_ready_to_compile(db: Session, record: DailyReport) -> None:
     # Production in-charge compiles every verified report. Deduped so a batch of
     # verifications for the same department/day shows up once.
-    # A report with a return history was sent back before and corrected.
-    lead = "The resubmitted" if record.return_history else "The"
+    # Sent back before by the GM / production in-charge and corrected. A
+    # rejection by the next leadman alone doesn't count: production doesn't
+    # see those (see visible_return_history).
+    lead = "The resubmitted" if visible_return_history(record.return_history, "production_incharge") else "The"
     notify_role(
         db,
         "production_incharge",

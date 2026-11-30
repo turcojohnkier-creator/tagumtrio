@@ -20,6 +20,7 @@ from app.services.daily_report_service import (
     list_daily_reports,
     list_daily_reports_for_employee,
     list_report_history,
+    mark_viewed_by_production,
     resubmit_daily_report,
     update_daily_report,
 )
@@ -125,7 +126,7 @@ def patch_daily_report(report_id: str, payload: DailyReportUpdate, db: Session =
             raise HTTPException(status_code=http_status.HTTP_400_BAD_REQUEST, detail="Only compiled or GM-returned reports can be sent to the GM")
 
     try:
-        return update_daily_report(db, report_id, payload, actor_id=current_user.id)
+        return update_daily_report(db, report_id, payload, actor_id=current_user.id, actor_name=current_user.name)
     except ValueError as exc:
         raise HTTPException(status_code=http_status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
 
@@ -153,6 +154,17 @@ def patch_return_daily_report(report_id: str, payload: DailyReportReturn, db: Se
         raise HTTPException(status_code=http_status.HTTP_403_FORBIDDEN, detail=str(exc)) from exc
     except ValueError as exc:
         raise HTTPException(status_code=http_status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+
+
+@router.patch("/{report_id}/viewed", response_model=DailyReportPublic)
+def patch_viewed_daily_report(report_id: str, db: Session = Depends(get_db), current_user = Depends(get_current_user)):
+    # Production in-charge opened the report: "Ready to view" -> "Verified".
+    if current_user.role != "production_incharge":
+        raise HTTPException(status_code=http_status.HTTP_403_FORBIDDEN, detail="Insufficient permissions")
+    try:
+        return mark_viewed_by_production(db, report_id, current_user)
+    except LookupError as exc:
+        raise HTTPException(status_code=http_status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
 
 
 @router.patch("/{report_id}/approve", response_model=DailyReportPublic)

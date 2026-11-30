@@ -9,9 +9,10 @@ import ProfileLink from '../profile/ProfileLink'
 import { useAuth } from '../../context/auth-context'
 import DailyReportTable from './DailyReportTable'
 import ReturnTrail from './ReturnTrail'
-import { getReportPhotos } from './report-entry-utils'
+import ResubmittedNotice, { ResubmittedBadge } from './ResubmittedNotice'
+import { getReportPhotos, withoutRowCount } from './report-entry-utils'
 import { formatProductWithUnit } from '../../lib/units'
-import { getStatusLabel, getStatusVariant, normalizeStatus } from './report-status'
+import { getLatestReturn, getReturnReason, getStatusLabel, getStatusVariant, isResubmitted, normalizeStatus } from './report-status'
 
 function formatDateTime(value) {
   if (!value) return '—'
@@ -31,6 +32,12 @@ export default function ReportDetailModal({ report, onClose, actions = [] }) {
   const totalAmount = entries.reduce((sum, entry) => sum + Number(entry.amount || 0), 0)
   const employeeCount = new Set(entries.map((entry) => String(entry.employeeId ?? entry.employeeName ?? ''))).size
   const photos = getReportPhotos(entries)
+  const resubmitted = isResubmitted(report)
+  // Rejections are in returnHistory (shown by ReturnTrail) since they were
+  // added there; older ones only have their reason in the summary.
+  const legacyRejection = normalizeStatus(report.status) === 'rejected' && getLatestReturn(report)?.byRole !== 'leadman'
+    ? getReturnReason(report, t)
+    : null
 
   return (
     <Portal>
@@ -52,9 +59,10 @@ export default function ReportDetailModal({ report, onClose, actions = [] }) {
           <div className="sticky top-0 z-10 flex items-start justify-between gap-4 border-b border-zinc-200 bg-white px-5 py-4">
             <div>
               <p className="text-xs uppercase tracking-wide text-zinc-400">{t('report.detail.daily_report')}</p>
-              <div className="mt-1 flex items-center gap-2">
+              <div className="mt-1 flex flex-wrap items-center gap-2">
                 <h3 className="font-heading text-lg font-bold text-zinc-900">{report.department || t('report.detail.unknown_department')}</h3>
                 <Badge variant={getStatusVariant(report.status)}>{t(`status.${normalizeStatus(report.status)}`, getStatusLabel(report.status))}</Badge>
+                {resubmitted ? <ResubmittedBadge /> : null}
               </div>
               <p className="mt-1 flex flex-wrap items-center gap-1.5 text-sm text-zinc-500">
                 <span>{t('report.detail.submitted_by')}</span>
@@ -90,11 +98,19 @@ export default function ReportDetailModal({ report, onClose, actions = [] }) {
               </div>
             </div>
 
-            <ReturnTrail report={report} />
+            {/* Sent back before and corrected: history in sky. Sent back now: rose. */}
+            {resubmitted ? <ResubmittedNotice report={report} /> : <ReturnTrail report={report} />}
+
+            {legacyRejection ? (
+              <div className="rounded-lg border border-rose-200 bg-rose-50 px-4 py-3">
+                <p className="text-[11px] font-semibold uppercase tracking-wide text-rose-600">{legacyRejection.label}</p>
+                <p className="mt-1 whitespace-pre-line text-sm font-medium text-rose-900">{legacyRejection.reason}</p>
+              </div>
+            ) : null}
 
             <div className="rounded-lg border border-zinc-200 bg-zinc-50 p-4">
               <p className="text-xs uppercase tracking-wide text-zinc-400">{t('report.detail.notes')}</p>
-              <p className="mt-2 text-sm text-zinc-800">{report.summary || t('report.detail.no_notes')}</p>
+              <p className="mt-2 text-sm text-zinc-800">{withoutRowCount(report.summary) || t('report.detail.no_notes')}</p>
             </div>
 
             <div className="grid gap-3 rounded-lg border border-zinc-200 bg-zinc-50 p-4 md:grid-cols-2">

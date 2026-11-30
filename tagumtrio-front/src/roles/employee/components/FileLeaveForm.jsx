@@ -6,7 +6,8 @@ import Button from '../../../shared/ui/Button'
 
 // The employee's leave request form (Leave page). One day, or two days in a
 // row when the monthly allowance and HR's per-request limit allow it.
-export default function FileLeaveForm({ user, onSubmit, remainingDays, maxDaysPerRequest }) {
+// `onDone` runs after a successful submit (the Leave page closes its pop-up).
+export default function FileLeaveForm({ user, onSubmit, remainingDays, maxDaysPerRequest, onDone }) {
   const dialog = useDialog()
   const [type, setType] = useState('Sick')
   const [startDate, setStartDate] = useState('')
@@ -47,6 +48,7 @@ export default function FileLeaveForm({ user, onSubmit, remainingDays, maxDaysPe
       setStartDate('')
       setEndDate('')
       setReason('')
+      onDone?.()
       dialog.success({
         title: 'Leave request submitted',
         message: 'Your leave request was sent to HR. HR checks it, the GM approves it, and HR gives the final approval.',

@@ -2,33 +2,25 @@ import { useCallback, useEffect, useMemo, useState } from 'react'
 import { motion } from 'framer-motion'
 import { Link, useSearchParams } from 'react-router-dom'
 import {
-  ArrowRight, Check, CheckCircle2, CircleAlert, Inbox, Pencil, Undo2, X,
+  ArrowRight, CheckCircle2, Inbox, Undo2, X,
 } from 'lucide-react'
 import { useAuth } from '../../../context/auth-context'
 import { useDialog } from '../../../context/dialog-context'
 import { useAppData } from '../../../context/app-data-context'
 import { fetchDailyReportsApi, updateDailyReportApi } from '../../../lib/api'
-import { extractNote } from '../../../shared/reports/report-entry-utils'
-import DailyReportTable from '../../../shared/reports/DailyReportTable'
 import ReportEntryForm from '../components/ReportEntryForm'
-import ReturnTrail from '../../../shared/reports/ReturnTrail'
 import { submissionMessage } from '../../../shared/reports/report-status'
+import { groupReportsIntoBundles } from '../../../shared/reports/report-bundle-utils'
+import ReportBundleCard from '../../../shared/reports/ReportBundleCard'
+import ReportDetailModal from '../../../shared/reports/ReportDetailModal'
+import ReturnReasonModal from '../../../shared/reports/ReturnReasonModal'
 import PageHeader from '../../../shared/ui/PageHeader'
 import Button from '../../../shared/ui/Button'
-import Badge from '../../../shared/ui/Badge'
 import EmptyState from '../../../shared/ui/EmptyState'
-import UserAvatar from '../../../shared/ui/UserAvatar'
-import ProfileLink from '../../../shared/profile/ProfileLink'
 import Portal from '../../../shared/ui/Portal'
 import { toManilaDateKey } from '../../../lib/datetime'
+import { formatProductWithUnit } from '../../../lib/units'
 import useLiveRefresh from '../../../shared/hooks/useLiveRefresh'
-
-function fallbackFormatDateTime(value) {
-  if (!value) return '—'
-  const date = new Date(value)
-  if (Number.isNaN(date.getTime())) return String(value)
-  return date.toLocaleString()
-}
 
 function formatWorkDate(value) {
   if (!value) return '—'
@@ -39,43 +31,6 @@ function formatWorkDate(value) {
 
 function normalizeText(value) {
   return String(value || '').trim().toLowerCase()
-}
-
-function getStatusLabel(status) {
-  switch (normalizeText(status)) {
-    case 'submitted':
-      return 'Awaiting your verification'
-    case 'leadman_verified':
-      return 'Verified by you'
-    case 'gm_submitted':
-      return 'Forwarded to GM'
-    case 'rejected':
-      return 'Rejected'
-    case 'returned':
-      return 'Returned by Production In-Charge'
-    default:
-      return status || 'Unknown'
-  }
-}
-
-function getStatusVariant(status) {
-  switch (normalizeText(status)) {
-    case 'leadman_verified':
-      return 'success'
-    case 'gm_submitted':
-      return 'info'
-    case 'rejected':
-    case 'returned':
-      return 'danger'
-    default:
-      return 'warning'
-  }
-}
-
-// The human-written note on a report (verify/reject reasons), without the
-// auto-generated summary parts. The table itself is the shared DailyReportTable.
-function useReportView(report) {
-  return useMemo(() => ({ note: extractNote(report.summary) }), [report.summary])
 }
 
 function buildEntriesFromPayloads(payloads, batchCapturedAt) {
@@ -94,140 +49,6 @@ function buildEntriesFromPayloads(payloads, batchCapturedAt) {
     scannedAt: batchCapturedAt,
     batchId: payload.batchId,
   }))
-}
-
-function ReportHeading({ report, toDepartment, formatDT }) {
-  return (
-    <div className="min-w-0">
-      <h3 className="flex flex-wrap items-center gap-2 font-heading text-lg font-bold text-zinc-900">
-        <span>{report.department || 'Unknown department'}</span>
-        <ArrowRight className="h-4 w-4 text-zinc-400" />
-        <span className="text-zinc-500">{toDepartment || 'Next department'}</span>
-      </h3>
-      <p className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-sm text-zinc-500">
-        <span className="font-medium text-zinc-700">Work date {formatWorkDate(report.reportDate)}</span>
-        <span className="text-zinc-300">•</span>
-        <ProfileLink userId={report.submittedBy} name={report.submittedByName} className="inline-flex items-center gap-1.5">
-          <UserAvatar userId={report.submittedBy} name={report.submittedByName} size="xs" />
-          {report.submittedByName || 'Unknown leadman'}
-        </ProfileLink>
-        <span className="text-zinc-300">•</span>
-        <span>Sent {formatDT(report.createdAt || report.reportDate)}</span>
-      </p>
-    </div>
-  )
-}
-
-/* ---------- incoming / verified report ---------- */
-
-// Module scope (not inside the page) so React keeps the same component across
-// the page's 5s polling re-renders — the reject note lives in local state here,
-// so typing never loses focus.
-function IncomingReport({ report, currentDepartment, currentUserId, busy, onVerify, onReject, formatDT }) {
-  const [rejecting, setRejecting] = useState(false)
-  const [note, setNote] = useState('')
-  const view = useReportView(report)
-  const isPending = normalizeText(report.status) === 'submitted'
-  // A leadman who runs both departments receives the report they sent
-  // themselves. They're the next leadman too, so it can only be verified.
-  const isOwnReport = currentUserId != null && report.submittedBy != null && String(report.submittedBy) === String(currentUserId)
-
-  return (
-    <div className={`space-y-4 rounded-xl border bg-white p-4 shadow-sm sm:p-5 ${isPending ? 'border-amber-200' : 'border-zinc-200'}`}>
-      <div className="flex flex-col gap-3 lg:flex-row lg:items-start lg:justify-between">
-        <ReportHeading report={report} toDepartment={report.targetDepartment || currentDepartment} formatDT={formatDT} />
-        {isPending ? (
-          !rejecting ? (
-            <div className="flex shrink-0 flex-col gap-2 sm:items-end">
-              <div className="flex flex-col gap-2 sm:flex-row">
-                <Button
-                  type="button"
-                  variant="secondary"
-                  className="btn-dismiss"
-                  disabled={busy || isOwnReport}
-                  title={isOwnReport ? "You sent this report yourself, so you can't reject it." : undefined}
-                  onClick={() => setRejecting(true)}
-                >
-                  <CircleAlert className="h-4 w-4" />
-                  Reject
-                </Button>
-                <Button type="button" disabled={busy} onClick={() => onVerify(report, '')}>
-                  <Check className="h-4 w-4" />
-                  {busy ? 'Updating…' : 'Verify report'}
-                </Button>
-              </div>
-              {isOwnReport ? (
-                <p className="text-xs text-zinc-500">You sent this report, so it can only be verified.</p>
-              ) : null}
-            </div>
-          ) : null
-        ) : (
-          <Badge variant={getStatusVariant(report.status)}>{getStatusLabel(report.status)}</Badge>
-        )}
-      </div>
-
-      {view.note ? (
-        <div className="rounded-lg border border-sky-200 bg-sky-50 px-3 py-2 text-sm text-sky-800">
-          <span className="font-semibold">Note:</span> {view.note}
-        </div>
-      ) : null}
-
-      <DailyReportTable entries={report.entries} fallbackDepartment={report.department} fallbackDate={report.reportDate} />
-
-      {isPending && rejecting ? (
-        <div className="space-y-3 rounded-lg border border-rose-200 bg-rose-50/60 p-4">
-          <label htmlFor={`reject-${report.id}`} className="text-sm font-semibold text-rose-800">
-            Why are you rejecting this report?
-          </label>
-          <textarea
-            id={`reject-${report.id}`}
-            value={note}
-            onChange={(event) => setNote(event.target.value)}
-            placeholder="e.g. Quantity received was 10, not 12. Please recount and resubmit."
-            autoFocus
-            className="min-h-[88px] w-full rounded-lg border border-rose-200 bg-white px-3 py-2 text-sm text-zinc-900 outline-none focus:border-rose-400"
-          />
-          <div className="flex flex-col gap-2 sm:flex-row sm:justify-end">
-            <Button type="button" variant="secondary" className="btn-dismiss" onClick={() => { setRejecting(false); setNote('') }}>Cancel</Button>
-            <Button type="button" variant="danger" disabled={busy || !note.trim()} onClick={() => onReject(report, note.trim())}>
-              <CircleAlert className="h-4 w-4" />
-              {busy ? 'Updating…' : 'Send back to leadman'}
-            </Button>
-          </div>
-        </div>
-      ) : null}
-    </div>
-  )
-}
-
-/* ---------- reports this leadman sent that came back rejected ---------- */
-
-function ReturnedReport({ report, formatDT, onEdit }) {
-  const view = useReportView(report)
-  const returnedByProduction = normalizeText(report.status) === 'returned'
-  return (
-    <div className="space-y-4 rounded-xl border border-rose-200 bg-white p-4 shadow-sm sm:p-5">
-      <div className="flex flex-col gap-3 lg:flex-row lg:items-start lg:justify-between">
-        <ReportHeading report={report} toDepartment={report.targetDepartment} formatDT={formatDT} />
-        <Button className="shrink-0" onClick={() => onEdit(report)}>
-          <Pencil className="h-4 w-4" />
-          Edit & resubmit
-        </Button>
-      </div>
-
-      {returnedByProduction ? (
-        // Production in-charge's reason first, then the GM's that started it.
-        <ReturnTrail report={report} />
-      ) : (
-        <div className="rounded-lg border border-rose-200 bg-rose-50 px-4 py-3">
-          <p className="text-[11px] font-semibold uppercase tracking-wide text-rose-600">Reason from {report.targetDepartment || 'the next department'}</p>
-          <p className="mt-1 text-sm font-medium text-rose-900">{view.note || 'No reason was given.'}</p>
-        </div>
-      )}
-
-      <DailyReportTable entries={report.entries} fallbackDepartment={report.department} fallbackDate={report.reportDate} />
-    </div>
-  )
 }
 
 /* ---------- modals ---------- */
@@ -254,7 +75,7 @@ export default function LeadmanIncomingReports() {
   const { user } = useAuth()
   const dialog = useDialog()
   const {
-    selectedLeadmanDepartment, setSelectedLeadmanDepartment, formatDateTime: formatProviderDateTime,
+    selectedLeadmanDepartment, setSelectedLeadmanDepartment,
     markNotificationsSeen, notificationCounts, employees = [], resubmitDailyReport,
   } = useAppData()
 
@@ -280,6 +101,9 @@ export default function LeadmanIncomingReports() {
   const [loading, setLoading] = useState(true)
   const [actionLoadingId, setActionLoadingId] = useState('')
   const [resubmitting, setResubmitting] = useState(null)
+  // The report whose card was pressed; its modal verifies, rejects or resubmits it.
+  const [selectedReport, setSelectedReport] = useState(null)
+  const [rejectTarget, setRejectTarget] = useState(null)
   const [searchParams, setSearchParams] = useSearchParams()
 
   // Notifications link here with ?department=…&tab=… so a leadman handling
@@ -383,6 +207,9 @@ export default function LeadmanIncomingReports() {
     [reports]
   )
 
+  // One compact card per report, shown in the bundle card's layout.
+  const visibleReports = activeTab === 'rejected' ? myRejectedReports : incomingReports
+
   // Employees for the report being resubmitted — its own department, which can
   // differ from the selected one (e.g. a department the leadman no longer handles).
   const resubmitDepartment = resubmitting?.report?.department || currentDepartment
@@ -396,18 +223,21 @@ export default function LeadmanIncomingReports() {
       }))
   }, [employees, resubmitDepartment])
 
-  async function patchReport(report, status, notes = '') {
+  // `askFirst` is off for rejections: typing the reason already confirms it.
+  async function patchReport(report, status, notes = '', { askFirst = true } = {}) {
     if (!report?.id) return
 
-    const confirmed = await dialog.confirm({
-      title: status === 'rejected' ? 'Reject this report?' : 'Verify this report?',
-      message: status === 'rejected'
-        ? `Send this report back to ${report.submittedByName || 'the submitting leadman'} for correction?`
-        : `Confirm you received what ${report.department} reported and mark it as verified?`,
-      confirmText: status === 'rejected' ? 'Reject' : 'Verify',
-      cancelText: 'Cancel',
-    })
-    if (!confirmed) return
+    if (askFirst) {
+      const confirmed = await dialog.confirm({
+        title: status === 'rejected' ? 'Reject this report?' : 'Verify this report?',
+        message: status === 'rejected'
+          ? `Send this report back to ${report.submittedByName || 'the submitting leadman'} for correction?`
+          : `Confirm you received what ${report.department} reported and mark it as verified?`,
+        confirmText: status === 'rejected' ? 'Reject' : 'Verify',
+        cancelText: 'Cancel',
+      })
+      if (!confirmed) return
+    }
 
     setActionLoadingId(report.id)
     try {
@@ -418,6 +248,8 @@ export default function LeadmanIncomingReports() {
         notes,
       })
       await loadReports()
+      setRejectTarget(null)
+      setSelectedReport(null)
       dialog.success({
         title: status === 'rejected' ? 'Report sent back' : 'Report verified',
         message: status === 'rejected'
@@ -473,6 +305,7 @@ export default function LeadmanIncomingReports() {
 
   function selectTab(tab) {
     setActiveTab(tab)
+    setSelectedReport(null)
     if (tab === 'rejected') markNotificationsSeen('daily_report_rejected')
   }
 
@@ -484,7 +317,6 @@ export default function LeadmanIncomingReports() {
     return parts.length > 0 ? ` (${parts.join(', ')})` : ''
   }
 
-  const formatDT = formatProviderDateTime || fallbackFormatDateTime
   const hasRejectedUnread = Number(notificationCounts?.daily_report_rejected || 0) > 0
 
   const tabs = [
@@ -503,33 +335,61 @@ export default function LeadmanIncomingReports() {
       if (myRejectedReports.length === 0) {
         return <EmptyState title="Nothing returned to you" description={`If a ${currentDepartment || 'department'} report you sent is rejected or returned, it will show up here so you can fix and resubmit it.`} />
       }
-      return myRejectedReports.map((report) => (
-        <motion.div key={report.id} variants={itemMotion}>
-          <ReturnedReport report={report} formatDT={formatDT} onEdit={openResubmit} />
-        </motion.div>
-      ))
-    }
-
-    // Reports already verified leave this queue; they're on the History page
-    // under "Verified by me".
-    if (incomingReports.length === 0) {
+    } else if (incomingReports.length === 0) {
+      // Reports already verified leave this queue; they're on the History page
+      // under "Verified by me".
       return <EmptyState title="All caught up" description={`No reports are waiting for ${currentDepartment || 'your department'} to verify.`} />
     }
 
-    return incomingReports.map((report) => (
-      <motion.div key={report.id} variants={itemMotion}>
-        <IncomingReport
-          report={report}
-          currentDepartment={currentDepartment}
-          currentUserId={user?.id}
-          busy={actionLoadingId === report.id}
-          onVerify={(r, note) => patchReport(r, 'leadman_verified', note)}
-          onReject={(r, note) => patchReport(r, 'rejected', note)}
-          formatDT={formatDT}
-        />
-      </motion.div>
-    ))
+    return visibleReports.map((report) => {
+      const firstEntry = (Array.isArray(report.entries) ? report.entries : [])[0] || {}
+      return (
+        <motion.div key={report.id} variants={itemMotion}>
+          <ReportBundleCard
+            bundle={groupReportsIntoBundles([report])[0]}
+            product={firstEntry.product ? formatProductWithUnit(firstEntry.product, firstEntry.department || report.department) : ''}
+            selected={selectedReport?.id === report.id}
+            onClick={() => setSelectedReport(report)}
+          />
+        </motion.div>
+      )
+    })
   }
+
+  const busy = Boolean(actionLoadingId)
+  const selectedIsPending = selectedReport && normalizeText(selectedReport.status) === 'submitted'
+  // A leadman who runs both departments receives the report they sent
+  // themselves. They're the next leadman too, so it can only be verified.
+  const selectedIsOwn = selectedReport && user?.id != null && selectedReport.submittedBy != null
+    && String(selectedReport.submittedBy) === String(user.id)
+  const selectedIsSentBack = selectedReport && ['rejected', 'returned'].includes(normalizeText(selectedReport.status))
+  const resubmitActions = selectedIsSentBack ? [{
+    key: 'resubmit',
+    label: 'Edit & resubmit',
+    onClick: () => {
+      // The resubmit form sits below the report modal, so close it first.
+      const report = selectedReport
+      setSelectedReport(null)
+      openResubmit(report)
+    },
+  }] : []
+  const reportActions = !selectedIsPending ? resubmitActions : [
+    ...(selectedIsOwn ? [] : [{
+      key: 'reject',
+      variant: 'dangerOutline',
+      label: 'Reject',
+      disabled: busy,
+      onClick: () => setRejectTarget(selectedReport),
+    }]),
+    {
+      key: 'verify',
+      label: 'Verify report',
+      loadingLabel: 'Updating…',
+      loading: actionLoadingId === selectedReport.id,
+      disabled: busy,
+      onClick: () => patchReport(selectedReport, 'leadman_verified'),
+    },
+  ]
 
   return (
     <div className="space-y-6">
@@ -662,6 +522,25 @@ export default function LeadmanIncomingReports() {
             </div>
           </div>
         </Portal>
+      ) : null}
+
+      <ReportDetailModal
+        report={selectedReport}
+        onClose={() => setSelectedReport(null)}
+        actions={reportActions}
+      />
+
+      {rejectTarget ? (
+        <ReturnReasonModal
+          title="Reject this report?"
+          description={`It goes back to ${rejectTarget.submittedByName || 'the submitting leadman'} to fix and resubmit.`}
+          label="Why are you rejecting this report?"
+          placeholder="e.g. Quantity received was 10, not 12. Please recount and resubmit."
+          confirmLabel="Send back to leadman"
+          loading={actionLoadingId === rejectTarget.id}
+          onConfirm={(reason) => patchReport(rejectTarget, 'rejected', reason, { askFirst: false })}
+          onCancel={() => setRejectTarget(null)}
+        />
       ) : null}
     </div>
   )

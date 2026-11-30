@@ -1,8 +1,13 @@
+import { extractNote } from './report-entry-utils'
+
 export function normalizeStatus(value) {
   return String(value || '').trim().toLowerCase()
 }
 
-// Entries in report.returnHistory: {byRole, byId, byName, reason, at}, oldest first.
+// Every time a report was sent back, oldest first:
+// {byRole, byId, byName, reason, at}. byRole is 'gm' or 'production_incharge'
+// for a return, or 'leadman' (plus byDepartment) for a rejection by the next
+// department's leadman. Kept across resubmits.
 export function getReturnHistory(report) {
   return Array.isArray(report?.returnHistory) ? report.returnHistory : []
 }
@@ -15,7 +20,42 @@ export function getLatestReturn(report) {
 export function returnLabel(entry, t) {
   if (entry?.byRole === 'gm') return t('report.return.by_gm', 'Returned by GM')
   if (entry?.byRole === 'production_incharge') return t('report.return.by_production_incharge', 'Returned by Production In-Charge')
+  if (entry?.byRole === 'leadman') {
+    return entry.byDepartment
+      ? t('report.return.by_leadman', 'Rejected by {department}').replace('{department}', entry.byDepartment)
+      : t('report.return.by_leadman_unknown', 'Rejected by leadman')
+  }
   return t('report.return.by_unknown', 'Returned')
+}
+
+const SENT_BACK_STATUSES = ['rejected', 'returned', 'gm_returned']
+
+// Sent back at some point, fixed by the leadman and now back in the flow.
+export function isResubmitted(report) {
+  return getReturnHistory(report).length > 0 && !SENT_BACK_STATUSES.includes(normalizeStatus(report?.status))
+}
+
+// Why a report was sent back, as { label, reason, at }, or null if it wasn't.
+export function getReturnReason(report, t) {
+  const status = normalizeStatus(report?.status)
+  if (status === 'rejected') {
+    const entry = getLatestReturn(report)
+    if (entry?.byRole === 'leadman') {
+      return { label: returnLabel(entry, t), reason: entry.reason || t('report.return.no_reason', 'No reason was given.'), at: entry.at }
+    }
+    // Rejected before rejections were kept in returnHistory: the reason is
+    // only in the summary.
+    return {
+      label: report?.targetDepartment ? `Rejected by ${report.targetDepartment}` : 'Rejected',
+      reason: extractNote(report?.summary) || 'No reason was given.',
+      at: report?.verifiedAt || report?.createdAt || null,
+    }
+  }
+  if (status === 'returned' || status === 'gm_returned') {
+    const entry = getLatestReturn(report)
+    return entry ? { label: returnLabel(entry, t), reason: entry.reason, at: entry.at } : null
+  }
+  return null
 }
 
 // Success message after a leadman (re)submits a report. A leadman who also

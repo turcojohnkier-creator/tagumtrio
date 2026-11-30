@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react'
-import { Calendar as CalendarIcon, CheckCircle2, Clock, FileText, Hourglass, XCircle } from 'lucide-react'
+import { Calendar as CalendarIcon, CheckCircle2, Clock, FileText, Hourglass, Plus, X, XCircle } from 'lucide-react'
 import { motion } from 'framer-motion'
 import { useAuth } from '../../../context/auth-context'
 import { useAppData } from '../../../context/app-data-context'
@@ -9,6 +9,7 @@ import Card, { SectionTitle } from '../../../shared/ui/Card'
 import EmptyState from '../../../shared/ui/EmptyState'
 import Badge from '../../../shared/ui/Badge'
 import { LEAVE_STATUS, getLeaveStatusLabel, getLeaveStatusVariant, getRejectedByRole, isLeaveInProgress, leaveDays, normalizeLeaveStatus } from '../../../lib/leave'
+import Portal from '../../../shared/ui/Portal'
 import FileLeaveForm from '../components/FileLeaveForm'
 
 const listV = { hidden: {}, show: { transition: { staggerChildren: 0.06 } } }
@@ -28,24 +29,13 @@ function LeaveWidget({ icon: Icon, iconClassName, value, label, hint }) {
   )
 }
 
-// What's left on a leave the employee is on right now (Philippine time).
-function timeLeftOnLeave(activeLeave, nowMs) {
-  if (!activeLeave) return { value: '—', label: 'Days left on leave', hint: 'Not currently on leave' }
-  const endOfLeave = new Date(`${activeLeave.endDate}T23:59:59+08:00`) // end of that day, Philippine time
-  const hoursLeft = (endOfLeave.getTime() - nowMs) / (1000 * 60 * 60)
-  if (hoursLeft <= 24) {
-    const hours = Math.max(0, Math.ceil(hoursLeft))
-    return { value: hours, label: hours === 1 ? 'Hour left on leave' : 'Hours left on leave', hint: `${activeLeave.leaveType} leave ends today` }
-  }
-  const days = Math.ceil(hoursLeft / 24)
-  return { value: days, label: days === 1 ? 'Day left on leave' : 'Days left on leave', hint: `${activeLeave.leaveType} leave ends ${activeLeave.endDate}` }
-}
-
 export default function MyLeaves() {
   const { user } = useAuth()
   const { monthlyLeaveDays, maxDaysPerRequest } = useLeavePolicy()
   const { getEmployeeLeaveRequests, submitLeaveRequest, formatDateTime, markNotificationsSeen } = useAppData()
   const [activeTab, setActiveTab] = useState('approved-leaves')
+  // The leave form opens in a pop-up from the "+" tile, like Create Report.
+  const [filing, setFiling] = useState(false)
   // Read the clock once per visit; "time left on leave" doesn't need to tick.
   const [nowMs] = useState(() => Date.now())
 
@@ -99,7 +89,9 @@ export default function MyLeaves() {
     && todayKey >= request.startDate
     && todayKey <= request.endDate
   ))
-  const timeLeft = timeLeftOnLeave(activeLeave, nowMs)
+  const approvedHint = activeLeave
+    ? `On ${String(activeLeave.leaveType || '').toLowerCase()} leave until ${activeLeave.endDate}`.replace('On  leave', 'On leave')
+    : 'Leave requests HR has approved'
 
   return (
     <div className="space-y-6">
@@ -121,22 +113,67 @@ export default function MyLeaves() {
           <LeaveWidget icon={Clock} iconClassName="bg-amber-50 text-amber-600" value={pendingLeaves.length} label="Requests in Progress" hint="With HR or the GM" />
         </motion.div>
         <motion.div variants={widgetV}>
-          <LeaveWidget icon={Hourglass} iconClassName="bg-emerald-50 text-emerald-600" value={timeLeft.value} label={timeLeft.label} hint={timeLeft.hint} />
+          <LeaveWidget icon={CheckCircle2} iconClassName="bg-emerald-50 text-emerald-600" value={approvedLeaves.length} label="Approved Leave" hint={approvedHint} />
         </motion.div>
       </motion.div>
 
       <Card>
         <SectionTitle icon={FileText} hint={leaveHint}>
-          File a Leave Request
+          Apply a Leave
         </SectionTitle>
         {limitReached ? (
-          <p className="rounded-md border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-800">
+          <p className="mb-4 rounded-md border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-800">
             {limitMessage}
           </p>
-        ) : (
-          <FileLeaveForm user={user} onSubmit={submitLeaveRequest} remainingDays={remainingThisMonth} maxDaysPerRequest={maxDaysPerRequest} />
-        )}
+        ) : null}
+
+        <button
+          type="button"
+          onClick={() => setFiling(true)}
+          disabled={limitReached}
+          aria-label="Apply a leave"
+          className="group flex h-48 w-full flex-col items-center justify-center gap-3 rounded-xl border-2 border-dashed border-emerald-300 bg-emerald-50/40 text-emerald-700 transition-colors hover:border-emerald-500 hover:bg-emerald-50 focus:outline-none focus-visible:ring-4 focus-visible:ring-emerald-500/30 disabled:cursor-not-allowed disabled:border-zinc-300 disabled:bg-zinc-50 disabled:text-zinc-400"
+        >
+          <span className="flex h-20 w-20 items-center justify-center rounded-full bg-emerald-600 text-white shadow-sm transition-transform group-hover:scale-105 group-disabled:scale-100 group-disabled:bg-zinc-300">
+            <Plus className="h-12 w-12" strokeWidth={2.5} />
+          </span>
+          <span className="text-base font-semibold">Apply a leave</span>
+          {!limitReached ? (
+            <span className="text-sm text-emerald-700/80">
+              {remainingThisMonth} of {plural(monthlyLeaveDays)} left this month
+            </span>
+          ) : null}
+        </button>
       </Card>
+
+      {filing ? (
+        <Portal>
+          <div className="fixed inset-0 z-50 overflow-y-auto bg-black/60 p-4">
+            <div className="flex min-h-full items-center justify-center py-8">
+              <div className="w-full max-w-xl rounded-xl border border-zinc-200 bg-white shadow-sm">
+                <div className="flex items-start justify-between gap-4 border-b border-zinc-200 px-5 py-4">
+                  <div>
+                    <p className="text-xs uppercase tracking-wide text-zinc-400">Leave request</p>
+                    <h3 className="mt-0.5 font-heading text-lg font-bold text-zinc-900">Apply a leave</h3>
+                  </div>
+                  <button type="button" onClick={() => setFiling(false)} aria-label="Close" className="btn-dismiss rounded-full border border-zinc-300 bg-zinc-50 p-2 text-zinc-700 hover:bg-zinc-100">
+                    <X className="h-4 w-4" />
+                  </button>
+                </div>
+                <div className="max-h-[78vh] overflow-auto p-6">
+                  <FileLeaveForm
+                    user={user}
+                    onSubmit={submitLeaveRequest}
+                    remainingDays={remainingThisMonth}
+                    maxDaysPerRequest={maxDaysPerRequest}
+                    onDone={() => setFiling(false)}
+                  />
+                </div>
+              </div>
+            </div>
+          </div>
+        </Portal>
+      ) : null}
 
       <div className="overflow-hidden rounded-xl border border-zinc-200 bg-white shadow-sm">
         <div className="border-b border-zinc-200 px-4 py-4 sm:px-6">

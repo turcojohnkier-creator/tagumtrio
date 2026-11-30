@@ -44,6 +44,8 @@ def _to_public(record: DailyReport) -> DailyReportPublic:
         "created_at": record.created_at,
         "verified_by": record.verified_by,
         "verified_at": record.verified_at,
+        "production_viewed_by": record.production_viewed_by,
+        "production_viewed_at": record.production_viewed_at,
         "compiled_by": record.compiled_by,
         "compiled_at": record.compiled_at,
         "approved_by": record.approved_by,
@@ -69,12 +71,14 @@ def _leadman_link(tab: str, department: str | None) -> str:
 def _notify_ready_to_compile(db: Session, record: DailyReport) -> None:
     # Production in-charge compiles every verified report. Deduped so a batch of
     # verifications for the same department/day shows up once.
+    # A report with a return history was sent back before and corrected.
+    lead = "The resubmitted" if record.return_history else "The"
     notify_role(
         db,
         "production_incharge",
         "daily_report_ready_to_compile",
         "Report ready to compile",
-        f"The {_report_label(record)} was verified and is ready to compile.",
+        f"{lead} {_report_label(record)} was verified and is ready to compile.",
         "/app/production",
         dedupe=True,
     )
@@ -234,7 +238,13 @@ def list_report_history(db: Session, user, limit: int = 100) -> list[DailyReport
     return [_to_public(row) for row in query.limit(limit).all()]
 
 
-def update_daily_report(db: Session, report_id: str, payload: DailyReportUpdate, actor_id: int | None = None) -> DailyReportPublic:
+def update_daily_report(
+    db: Session,
+    report_id: str,
+    payload: DailyReportUpdate,
+    actor_id: int | None = None,
+    actor_name: str | None = None,
+) -> DailyReportPublic:
     record = db.query(DailyReport).filter(DailyReport.id == report_id).first()
     if record is None:
         raise ValueError("Daily report not found")
@@ -243,6 +253,18 @@ def update_daily_report(db: Session, report_id: str, payload: DailyReportUpdate,
     if payload.status in ('leadman_verified', 'rejected'):
         record.verified_by = actor_id
         record.verified_at = datetime.now(timezone.utc)
+    if payload.status == 'rejected':
+        # Kept in return_history (which survives a resubmit, unlike the
+        # summary) so later stages can see the report was rejected and why.
+        # Reassign (not append in place) so SQLAlchemy sees the JSON change.
+        record.return_history = list(record.return_history or []) + [{
+            "byRole": "leadman",
+            "byId": actor_id,
+            "byName": actor_name,
+            "byDepartment": record.target_department,
+            "reason": payload.notes or "",
+            "at": datetime.now(timezone.utc).isoformat(),
+        }]
     if payload.status == 'compiled':
         record.compiled_by = actor_id
         record.compiled_at = datetime.now(timezone.utc)
@@ -313,6 +335,8 @@ def resubmit_daily_report(db: Session, report_id: str, payload: DailyReportResub
     # is kept so later stages can still see why it bounced.
     record.verified_by = None
     record.verified_at = None
+    record.production_viewed_by = None
+    record.production_viewed_at = None
     record.compiled_by = None
     record.compiled_at = None
 
@@ -321,6 +345,21 @@ def resubmit_daily_report(db: Session, report_id: str, payload: DailyReportResub
     db.refresh(record)
 
     _route_new_submission(db, record, actor, resubmitted=True)
+    return _to_public(record)
+
+
+def mark_viewed_by_production(db: Session, report_id: str, actor) -> DailyReportPublic:
+    """Record the first time a production in-charge opened a leadman-verified
+    report. Later opens, and reports past that stage, change nothing."""
+    record = db.query(DailyReport).filter(DailyReport.id == report_id).first()
+    if record is None:
+        raise LookupError("Daily report not found")
+    if record.status == 'leadman_verified' and record.production_viewed_at is None:
+        record.production_viewed_by = getattr(actor, 'id', None)
+        record.production_viewed_at = datetime.now(timezone.utc)
+        db.add(record)
+        db.commit()
+        db.refresh(record)
     return _to_public(record)
 
 

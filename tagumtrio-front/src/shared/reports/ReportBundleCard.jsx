@@ -3,7 +3,8 @@ import Badge from '../ui/Badge'
 import { useAuth } from '../../context/auth-context'
 import UserAvatar from '../ui/UserAvatar'
 import ProfileLink from '../profile/ProfileLink'
-import { getLatestReturn, getStatusLabel, getStatusVariant, getSubmitterNames, normalizeStatus, returnLabel } from './report-status'
+import ResubmittedNotice, { ResubmittedBadge } from './ResubmittedNotice'
+import { getLatestReturn, getReturnReason, getStatusLabel, getStatusVariant, getSubmitterNames, isResubmitted, normalizeStatus } from './report-status'
 
 function formatBundleDate(value) {
   if (!value) return '-'
@@ -12,17 +13,24 @@ function formatBundleDate(value) {
   return new Intl.DateTimeFormat('en-US', { month: 'short', day: '2-digit', year: 'numeric' }).format(date)
 }
 
-export default function ReportBundleCard({ bundle, selected, onClick }) {
+// `product`: for a card that shows a single report, the first tile shows the
+// product instead of a report count (always 1) and the link says "Open report".
+export default function ReportBundleCard({ bundle, selected, onClick, product }) {
+  const single = product !== undefined
   const { t } = useAuth()
   const reports = Array.isArray(bundle.reports) ? bundle.reports : []
   // The leadman(s) who sent these reports — shown wherever the bundle travels.
   const submitters = getSubmitterNames(reports)
   const firstSubmitter = reports.find((report) => report.submittedByName)
-  // Newest return across the bundle, shown while it is in a returned state.
-  const isReturned = ['gm_returned', 'returned'].includes(normalizeStatus(bundle.status))
-  const latestReturn = isReturned
-    ? reports.map(getLatestReturn).filter(Boolean).sort((a, b) => new Date(b.at || 0) - new Date(a.at || 0))[0]
-    : null
+  // Newest return/rejection reason across the bundle, while it is sent back.
+  const latestReturn = reports
+    .map((report) => getReturnReason(report, t))
+    .filter(Boolean)
+    .sort((a, b) => new Date(b.at || 0) - new Date(a.at || 0))[0] || null
+  // Reports that were sent back before and are back in the flow, newest return first.
+  const resubmitted = reports
+    .filter(isResubmitted)
+    .sort((a, b) => new Date(getLatestReturn(b)?.at || 0) - new Date(getLatestReturn(a)?.at || 0))
   return (
     <button
       type="button"
@@ -31,7 +39,10 @@ export default function ReportBundleCard({ bundle, selected, onClick }) {
     >
       <div className="pr-12 md:flex md:items-center md:gap-5">
         <div className="min-w-0 md:flex-1">
-          <p className="text-xs font-semibold uppercase tracking-wide text-emerald-600">{t('report.bundle.daily_reports')}</p>
+          <div className="flex flex-wrap items-center gap-2">
+            <p className="text-xs font-semibold uppercase tracking-wide text-emerald-600">{t('report.bundle.daily_reports')}</p>
+            {resubmitted.length > 0 ? <ResubmittedBadge count={reports.length > 1 ? resubmitted.length : 1} /> : null}
+          </div>
           <h4 className="mt-1 truncate font-heading text-lg font-bold text-zinc-900">{bundle.department}</h4>
           <p className="mt-1 text-sm text-zinc-500">{formatBundleDate(bundle.reportDate || bundle.latestDate)}</p>
           {submitters.length > 0 ? (
@@ -54,8 +65,8 @@ export default function ReportBundleCard({ bundle, selected, onClick }) {
 
         <div className="mt-4 grid gap-3 sm:grid-cols-4 md:mt-0 md:w-[64%] md:grid-cols-4">
           <div className="rounded-xl border border-zinc-200 bg-zinc-50 px-3 py-2">
-            <p className="text-[11px] text-zinc-400">{t('report.bundle.reports')}</p>
-            <p className="mt-1 text-sm font-semibold text-zinc-900">{bundle.reportCount}</p>
+            <p className="text-[11px] text-zinc-400">{single ? t('report.detail.product', 'Product') : t('report.bundle.reports')}</p>
+            <p className="mt-1 truncate text-sm font-semibold text-zinc-900">{single ? (product || '-') : bundle.reportCount}</p>
           </div>
           <div className="rounded-xl border border-zinc-200 bg-zinc-50 px-3 py-2">
             <p className="text-[11px] text-zinc-400">{t('report.bundle.employees')}</p>
@@ -72,13 +83,15 @@ export default function ReportBundleCard({ bundle, selected, onClick }) {
         </div>
 
         <div className="mt-4 flex items-center justify-between text-xs text-zinc-400 md:mt-0 md:min-w-[140px] md:flex-col md:items-end md:justify-center">
-          <span className="flex items-center gap-1 text-emerald-600 group-hover:text-emerald-700">{t('report.bundle.open')} <ChevronRight className="h-3.5 w-3.5" /></span>
+          <span className="flex items-center gap-1 text-emerald-600 group-hover:text-emerald-700">{single ? t('report.bundle.open_report', 'Open report') : t('report.bundle.open')} <ChevronRight className="h-3.5 w-3.5" /></span>
         </div>
       </div>
       {latestReturn ? (
         <div className="mt-3 rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-sm text-rose-900">
-          <span className="font-semibold text-rose-700">{returnLabel(latestReturn, t)}:</span> {latestReturn.reason}
+          <span className="font-semibold text-rose-700">{latestReturn.label}:</span> {latestReturn.reason}
         </div>
+      ) : resubmitted.length > 0 ? (
+        <ResubmittedNotice compact report={resubmitted[0]} className="mt-3" />
       ) : null}
     </button>
   )

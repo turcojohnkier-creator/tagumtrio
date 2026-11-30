@@ -53,6 +53,8 @@ with engine.begin() as connection:
     connection.execute(text("CREATE INDEX IF NOT EXISTS ix_daily_reports_compiled_by ON daily_reports (compiled_by)"))
     connection.execute(text("CREATE INDEX IF NOT EXISTS ix_daily_reports_approved_by ON daily_reports (approved_by)"))
     connection.execute(text("ALTER TABLE daily_reports ADD COLUMN IF NOT EXISTS return_history JSON"))
+    connection.execute(text("ALTER TABLE daily_reports ADD COLUMN IF NOT EXISTS production_viewed_by INTEGER"))
+    connection.execute(text("ALTER TABLE daily_reports ADD COLUMN IF NOT EXISTS production_viewed_at TIMESTAMPTZ"))
     connection.execute(text("ALTER TABLE leave_requests ADD COLUMN IF NOT EXISTS history JSON"))
     # SSS / PHIC / Pag-IBIG moved to one company-wide setting; drop the early
     # per-employee columns if a database was created with them.

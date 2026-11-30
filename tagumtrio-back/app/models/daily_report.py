@@ -24,6 +24,10 @@ class DailyReport(Base):
     # verified_by = the receiving leadman who verified OR rejected it.
     verified_by: Mapped[int | None] = mapped_column(Integer, nullable=True, index=True)
     verified_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    # First time a production in-charge opened the leadman-verified report
+    # ("Ready to view" -> "Verified" on their dashboard). Cleared on resubmit.
+    production_viewed_by: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    production_viewed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     compiled_by: Mapped[int | None] = mapped_column(Integer, nullable=True, index=True)
     compiled_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     approved_by: Mapped[int | None] = mapped_column(Integer, nullable=True, index=True)

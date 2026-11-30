@@ -102,7 +102,7 @@ export default function LeadmanDashboard() {
     const entries = list.map(buildReportEntry)
     const totalPieces = entries.reduce((sum, entry) => sum + entryPieces(entry), 0)
     const totalAmount = entries.reduce((sum, entry) => sum + Number(entry.amount || 0), 0)
-    const summary = `Consolidated report • ${entries.length} rows • ${totalPieces} crates/pieces • ₱${totalAmount.toLocaleString()}`
+    const summary = `Consolidated report • ${totalPieces} crates/pieces • ₱${totalAmount.toLocaleString()}`
 
     const result = await submitDailyReport(selectedDepartment, today, user?.id || null, user?.name || null, summary, entries)
 

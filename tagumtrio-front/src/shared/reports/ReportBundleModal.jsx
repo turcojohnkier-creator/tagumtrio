@@ -6,7 +6,8 @@ import Badge from '../ui/Badge'
 import UserAvatar from '../ui/UserAvatar'
 import ProfileLink from '../profile/ProfileLink'
 import { useAuth } from '../../context/auth-context'
-import { getLatestReturn, getStatusLabel, getStatusVariant, normalizeStatus, returnLabel } from './report-status'
+import { ResubmittedBadge } from './ResubmittedNotice'
+import { getLatestReturn, getReturnReason, getStatusLabel, getStatusVariant, isResubmitted, normalizeStatus, returnLabel } from './report-status'
 
 function formatDateTime(value) {
   if (!value) return '—'
@@ -55,7 +56,8 @@ export default function ReportBundleModal({ bundle, onClose, onOpenReport, bundl
               const entries = Array.isArray(report.entries) ? report.entries : []
               const amount = entries.reduce((sum, entry) => sum + Number(entry.amount || 0), 0)
               const employeeCount = new Set(entries.map((entry) => String(entry.employeeId ?? entry.employeeName ?? ''))).size
-              const latestReturn = ['gm_returned', 'returned'].includes(normalizeStatus(report.status)) ? getLatestReturn(report) : null
+              const latestReturn = getReturnReason(report, t)
+              const previousReturn = isResubmitted(report) ? getLatestReturn(report) : null
               return (
                 <button
                   key={report.id}
@@ -70,11 +72,16 @@ export default function ReportBundleModal({ bundle, onClose, onOpenReport, bundl
                         <span className="font-medium text-zinc-900">{report.submittedByName || report.submittedBy || t('report.detail.unknown')}</span>
                       </ProfileLink>
                       <Badge variant={getStatusVariant(report.status)}>{t(`status.${normalizeStatus(report.status)}`, getStatusLabel(report.status))}</Badge>
+                      {previousReturn ? <ResubmittedBadge /> : null}
                     </div>
                     <p className="mt-1 text-xs text-zinc-400">{formatDateTime(report.createdAt || report.created_at || report.reportDate)} • {employeeCount} employee{employeeCount === 1 ? '' : 's'} • ₱{amount.toLocaleString()}</p>
                     {latestReturn ? (
                       <p className="mt-1.5 text-xs text-rose-800">
-                        <span className="font-semibold text-rose-700">{returnLabel(latestReturn, t)}:</span> {latestReturn.reason}
+                        <span className="font-semibold text-rose-700">{latestReturn.label}:</span> {latestReturn.reason}
+                      </p>
+                    ) : previousReturn ? (
+                      <p className="mt-1.5 text-xs text-sky-900">
+                        <span className="font-semibold text-sky-700">{t('report.resubmitted.after', 'Resubmitted after')} · {returnLabel(previousReturn, t)}:</span> {previousReturn.reason || t('report.return.no_reason', 'No reason was given.')}
                       </p>
                     ) : null}
                   </div>

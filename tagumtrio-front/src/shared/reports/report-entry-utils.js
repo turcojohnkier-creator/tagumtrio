@@ -160,16 +160,28 @@ export function summarizeBatches(batches = []) {
   }
 }
 
-// Report summaries are mostly auto-generated ("Consolidated report • 3 rows •
-// 12 crates/pieces • ₱96", or "Department: X | Product: Y | ...").
+const ROW_COUNT_SEGMENT = /^\d+ rows?$/i
+
+// Report summaries are mostly auto-generated ("Consolidated report •
+// 12 crates/pieces • ₱96", or "Department: X | Product: Y | ..."). Older ones
+// also carry a "3 rows" segment, which is no longer shown.
 // Verify/reject notes get appended after " • ". Return only the human-written part.
 const AUTO_SUMMARY_SEGMENTS = [
   /^consolidated report$/i,
-  /^\d+ rows?$/i,
+  ROW_COUNT_SEGMENT,
   /crates\/pieces$/i,
   /^₱[\d,.]+$/,
   /^department:.*\|/i,
 ]
+
+// The summary as shown to people: without the old "N rows" segment.
+export function withoutRowCount(summary) {
+  return String(summary || '')
+    .split(' • ')
+    .map((segment) => segment.trim())
+    .filter((segment) => segment && !ROW_COUNT_SEGMENT.test(segment))
+    .join(' • ')
+}
 
 export function extractNote(summary) {
   return String(summary || '')

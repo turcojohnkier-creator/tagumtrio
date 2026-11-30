@@ -77,6 +77,8 @@ class DailyReportPublic(BaseModel):
     created_at: datetime = Field(alias="createdAt")
     verified_by: int | None = Field(default=None, alias="verifiedBy")
     verified_at: datetime | None = Field(default=None, alias="verifiedAt")
+    production_viewed_by: int | None = Field(default=None, alias="productionViewedBy")
+    production_viewed_at: datetime | None = Field(default=None, alias="productionViewedAt")
     compiled_by: int | None = Field(default=None, alias="compiledBy")
     compiled_at: datetime | None = Field(default=None, alias="compiledAt")
     approved_by: int | None = Field(default=None, alias="approvedBy")

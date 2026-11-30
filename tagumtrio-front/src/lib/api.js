@@ -278,6 +278,13 @@ export async function approveDailyReportApi(reportId) {
   })
 }
 
+// Production in-charge opened a leadman-verified report ("Ready to view" -> "Verified").
+export async function markReportViewedApi(reportId) {
+  return apiRequest(`/v1/daily-reports/${encodeURIComponent(reportId)}/viewed`, {
+    method: 'PATCH',
+  })
+}
+
 export async function fetchPayrollPaymentsApi() {
   return apiRequest('/v1/payroll/payments')
 }

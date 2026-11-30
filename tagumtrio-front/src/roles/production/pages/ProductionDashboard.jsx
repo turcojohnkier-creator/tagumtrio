@@ -5,9 +5,11 @@ import { Navigate, useNavigate } from 'react-router-dom'
 import { useAuth } from '../../../context/auth-context'
 import { useDialog } from '../../../context/dialog-context'
 import { useAppData } from '../../../context/app-data-context'
-import { fetchDailyReportsApi } from '../../../lib/api'
+import { fetchDailyReportsApi, markReportViewedApi } from '../../../lib/api'
 import useLiveRefresh from '../../../shared/hooks/useLiveRefresh'
 import DailyReportTable from '../../../shared/reports/DailyReportTable'
+import ResubmittedNotice, { ResubmittedBadge } from '../../../shared/reports/ResubmittedNotice'
+import { isResubmitted } from '../../../shared/reports/report-status'
 import { getEntryIdentifier, getEntryLabel, groupBatches, hasMeaningfulEntry, summarizeBatches } from '../../../shared/reports/report-entry-utils'
 import { formatProductWithUnit } from '../../../lib/units'
 import PageHeader from '../../../shared/ui/PageHeader'
@@ -61,7 +63,10 @@ function buildReportCards(reports = []) {
     const employeeCount = new Set(entries.map((entry) => String(getEntryIdentifier(entry) || getEntryLabel(entry) || entry.id || ''))).size
     const photos = getReportPhotos(report)
     const isVerified = isVerifiedReportStatus(report.status)
-    const verificationLabel = isVerified ? 'Verified' : 'Not verified'
+    // Verified by the next leadman but not opened by production in-charge yet.
+    const isNew = isVerified && !report.productionViewedAt
+    const verificationLabel = isNew ? 'Ready to view' : isVerified ? 'Verified' : 'Not verified'
+    const verificationVariant = isNew ? 'info' : isVerified ? 'success' : 'danger'
 
     return {
       id: report.id,
@@ -75,10 +80,15 @@ function buildReportCards(reports = []) {
       photos,
       status: report.status || '',
       isVerified,
+      isNew,
       verificationLabel,
+      verificationVariant,
       summary: report.summary || '',
       submittedBy: report.submittedByName || report.submitted_by_name || report.submittedBy || report.submitted_by || 'Unknown',
       submittedById: report.submittedBy ?? report.submitted_by ?? null,
+      // For ResubmittedNotice: sent back before, now corrected.
+      submittedByName: report.submittedByName || report.submitted_by_name || '',
+      returnHistory: report.returnHistory || [],
       totalAmount: entries.reduce((sum, entry) => sum + Number(entry.amount || 0), 0),
     }
   }).sort((a, b) => new Date(b.scannedAt || 0) - new Date(a.scannedAt || 0))
@@ -93,7 +103,10 @@ function ReportDetailModal({ report, onClose, onPreviewPhotos, onCompile, compil
         <div className="flex items-start justify-between gap-4 border-b border-zinc-200 px-5 py-4">
           <div>
             <p className="text-xs uppercase tracking-wide text-zinc-400">Submitted daily report</p>
-            <h3 className="mt-1 font-heading text-lg font-bold text-zinc-900">{report.department}</h3>
+            <div className="mt-1 flex flex-wrap items-center gap-2">
+              <h3 className="font-heading text-lg font-bold text-zinc-900">{report.department}</h3>
+              {isResubmitted(report) ? <ResubmittedBadge /> : null}
+            </div>
             <p className="mt-1 text-sm text-zinc-500">Submitted {formatReportDate(report.scannedAt)}</p>
           </div>
           <button type="button" onClick={onClose} aria-label="Close" className="btn-dismiss rounded-full border border-zinc-300 bg-zinc-50 p-2 text-zinc-700 transition-colors hover:bg-zinc-100">
@@ -102,6 +115,8 @@ function ReportDetailModal({ report, onClose, onPreviewPhotos, onCompile, compil
         </div>
 
         <div className="max-h-[72vh] overflow-auto px-5 py-4 space-y-4">
+          <ResubmittedNotice report={report} />
+
           <DailyReportTable entries={report.entries} fallbackDepartment={report.department} fallbackDate={report.reportDate} />
 
           <div className="grid gap-3 rounded-lg border border-zinc-200 bg-zinc-50 p-4 md:grid-cols-2">
@@ -141,7 +156,7 @@ function ReportDetailModal({ report, onClose, onPreviewPhotos, onCompile, compil
               <p className="mt-2 text-sm text-zinc-800">{report.employeeCount}</p>
             </div><div>
               <p className="text-xs uppercase tracking-wide text-zinc-400">Verification</p>
-              <Badge className="mt-2" variant={report.isVerified ? 'success' : 'danger'}>{report.verificationLabel}</Badge>
+              <Badge className="mt-2" variant={report.verificationVariant}>{report.verificationLabel}</Badge>
             </div>
           </div>
         </div>
@@ -216,6 +231,19 @@ export default function ProductionDashboard() {
     () => fetchDailyReportsApi().then((remote) => { if (Array.isArray(remote)) setReports(remote) }).catch(() => {}),
     { types: ['daily_report_ready_to_compile'], clearTypes: ['daily_report_ready_to_compile'], intervalMs: 30000, enabled: !isGm }
   )
+
+  // Opening a "Ready to view" report marks it viewed, so it shows "Verified".
+  // The badge flips right away; the server records it in the background (a
+  // failure just leaves it "Ready to view" after the next refresh).
+  function openReport(report) {
+    setSelectedReportId(report.id)
+    if (!report.isNew || user?.role !== 'production_incharge') return
+    const viewedAt = new Date().toISOString()
+    setReports((current) => current.map((item) => (
+      item.id === report.id ? { ...item, productionViewedAt: viewedAt } : item
+    )))
+    markReportViewedApi(report.id).catch(() => {})
+  }
 
   async function handleCompile(report) {
     if (!report?.id) return
@@ -294,6 +322,7 @@ export default function ProductionDashboard() {
   )
 
   const selectedReport = useMemo(() => filteredReports.find((report) => report.id === selectedReportId) || null, [filteredReports, selectedReportId])
+  const newCount = visibleReports.filter((report) => report.isNew).length
 
   const totals = useMemo(() => {
     return filteredReports.reduce((accumulator, report) => {
@@ -313,7 +342,7 @@ export default function ProductionDashboard() {
       <PageHeader
         tone="brand"
         title="Daily Production Reports"
-        description={`${visibleReports.length} verified report${visibleReports.length === 1 ? '' : 's'} ready to compile.`}
+        description={`${visibleReports.length} verified report${visibleReports.length === 1 ? '' : 's'} ready to compile${newCount > 0 ? ` · ${newCount} ready to view` : ''}.`}
         actions={user?.role === 'production_incharge' ? (
           <>
             <LinkButton to="/app/production/compiled" variant="secondary">
@@ -378,12 +407,15 @@ export default function ProductionDashboard() {
               >
               <button
                 type="button"
-                onClick={() => setSelectedReportId(report.id)}
+                onClick={() => openReport(report)}
                 className="group relative block w-full rounded-lg border border-zinc-200 bg-white p-4 text-left transition-all hover:-translate-y-0.5 hover:border-emerald-200 hover:shadow-md"
               >
                 <div className="pr-12 md:flex md:items-center md:gap-5">
                   <div className="min-w-0 md:flex-1">
-                    <p className="text-xs font-semibold uppercase tracking-wide text-emerald-600">Ready to compile</p>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <p className="text-xs font-semibold uppercase tracking-wide text-emerald-600">Ready to compile</p>
+                      {isResubmitted(report) ? <ResubmittedBadge /> : null}
+                    </div>
                     <h4 className="mt-1 truncate font-heading text-lg font-bold text-zinc-900">{report.department || 'Unknown Department'}</h4>
                     <p className="mt-1 text-sm text-zinc-500">{formatReportDate(report.scannedAt)}</p>
                   </div>
@@ -403,17 +435,17 @@ export default function ProductionDashboard() {
                     </div>
                     <div className="rounded-xl border border-zinc-200 bg-zinc-50 px-3 py-2">
                       <p className="text-[11px] text-zinc-400">Status</p>
-                      <Badge variant={report.isVerified ? 'success' : 'danger'} className="mt-1">
+                      <Badge variant={report.verificationVariant} className="mt-1">
                         {report.verificationLabel}
                       </Badge>
                     </div>
                   </div>
 
-                  <div className="mt-4 flex items-center justify-between text-xs text-zinc-400 md:mt-0 md:min-w-[140px] md:flex-col md:items-end md:justify-center">
-                    <span>{report.entries.length} row{report.entries.length === 1 ? '' : 's'}</span>
+                  <div className="mt-4 flex items-center justify-end text-xs text-zinc-400 md:mt-0 md:min-w-[140px] md:flex-col md:items-end md:justify-center">
                     <span className="flex items-center gap-1 text-emerald-600 group-hover:text-emerald-700">Open report <ChevronRight className="h-3.5 w-3.5" /></span>
                   </div>
                 </div>
+                <ResubmittedNotice compact report={report} className="mt-3" />
               </button>
               </motion.div>
             ))}

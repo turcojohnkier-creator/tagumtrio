@@ -79,8 +79,8 @@ const ROLE_CONFIG = {
     activityDate: (r) => (r.involvement === 'verified' ? (r.verifiedAt || r.createdAt) : r.createdAt),
     amountLabel: () => 'Total amount',
   },
-  // A leadman whose departments all start the chain (e.g. Rotary): nobody
-  // sends them reports, so they only ever submit — no "Verified by me".
+  // A leadman viewing a department at the start of the chain (e.g. Rotary):
+  // nobody sends it reports, so there it only ever submits — no "Verified by me".
   leadman_submit_only: {
     title: 'My Report Activity',
     description: 'Reports you submitted to the next department, and how far each one has gone.',
@@ -220,12 +220,16 @@ const HISTORY_SEEN_TYPES = {
 
 export default function ReportHistory() {
   const { user } = useAuth()
-  const { formatDateTime, markNotificationsSeen } = useAppData()
+  const { formatDateTime, markNotificationsSeen, selectedLeadmanDepartment } = useAppData()
   const role = user?.role
   const leadmanDepartments = Array.isArray(user?.departments) && user.departments.length > 0
     ? user.departments
     : (user?.department ? [user.department] : [])
-  const submitOnly = role === 'leadman' && !leadmanDepartments.some(receivesReports)
+  // The department picked in the leadman header (like every leadman page).
+  // Viewing a department nobody sends reports to (e.g. Rotary) means there's
+  // nothing to verify there: no "Verified by me", only submitted reports.
+  const currentDepartment = selectedLeadmanDepartment || leadmanDepartments[0] || ''
+  const submitOnly = role === 'leadman' && !receivesReports(currentDepartment)
   const config = ROLE_CONFIG[submitOnly ? 'leadman_submit_only' : role]
   const isEmployee = role === 'employee'
 
@@ -275,15 +279,16 @@ export default function ReportHistory() {
 
   const visible = useMemo(() => {
     const q = query.trim().toLowerCase()
+    const shownInvolvement = submitOnly ? 'submitted' : involvement
     return reports.filter((r) => {
       if (department !== 'all' && String(r.department || '').trim() !== department) return false
-      if (involvement !== 'all' && r.involvement !== involvement) return false
+      if (shownInvolvement !== 'all' && r.involvement !== shownInvolvement) return false
       if (!q) return true
       return [r.id, r.department, r.workType, r.productLabel, r.submittedByName, r.reportDate]
         .filter(Boolean)
         .some((field) => String(field).toLowerCase().includes(q))
     })
-  }, [reports, query, department, involvement])
+  }, [reports, query, department, involvement, submitOnly])
 
   // Cards grouped under their work date, newest day first.
   const dayGroups = useMemo(() => {

@@ -12,7 +12,9 @@ from fastapi import APIRouter, Depends, HTTPException, status as http_status
 from app.deps import get_current_user
 from app.schemas.translate import TranslateRequest
 
-logger = logging.getLogger(__name__)
+# gunicorn/uvicorn print this logger on Render; a module logger (__name__)
+# is silent there, which hid why translations failed.
+logger = logging.getLogger("uvicorn.error")
 
 router = APIRouter(prefix="/translate", tags=["translate"])
 
@@ -189,6 +191,14 @@ async def _translate_via_mymemory(client: httpx.AsyncClient, text: str, target: 
     return "".join(translated_parts)
 
 
+def _reason(exc: Exception) -> str:
+    """e.g. "HTTP 429", "ConnectTimeout", or the first part of the message."""
+    if isinstance(exc, httpx.HTTPStatusError):
+        return f"HTTP {exc.response.status_code}"
+    text = str(exc).strip()
+    return f"{type(exc).__name__}: {text[:120]}" if text else type(exc).__name__
+
+
 @router.post("")
 async def translate_text(payload: TranslateRequest, current_user=Depends(get_current_user)):
     text = payload.text.strip()
@@ -201,6 +211,9 @@ async def translate_text(payload: TranslateRequest, current_user=Depends(get_cur
         return {"translated": cached}
 
     last_exc: Exception | None = None
+    # One short reason per provider, logged and sent back in the 502 so a
+    # failure on the server can be diagnosed from the browser too.
+    reasons: list[str] = []
     async with httpx.AsyncClient(timeout=10) as client:
         # Google is tried first (better quality, no length limit) with a
         # couple of retries to absorb transient blocks/rate-limits.
@@ -211,6 +224,7 @@ async def translate_text(payload: TranslateRequest, current_user=Depends(get_cur
                 return {"translated": translated}
             except Exception as exc:
                 last_exc = exc
+                reasons.append(f"google#{attempt}: {_reason(exc)}")
                 logger.warning("Google translate attempt %s/%s failed: %r", attempt, GOOGLE_ATTEMPTS, exc)
 
         try:
@@ -219,6 +233,7 @@ async def translate_text(payload: TranslateRequest, current_user=Depends(get_cur
             return {"translated": translated}
         except Exception as exc:
             last_exc = exc
+            reasons.append(f"google-alt: {_reason(exc)}")
             logger.warning("Google alt translate failed: %r", exc)
 
         # Fall back to MyMemory, a free API meant for programmatic use, in
@@ -229,10 +244,11 @@ async def translate_text(payload: TranslateRequest, current_user=Depends(get_cur
             return {"translated": translated}
         except Exception as exc:
             last_exc = exc
+            reasons.append(f"mymemory: {_reason(exc)}")
             logger.warning("MyMemory fallback failed: %r", exc)
 
-    logger.error("Translation failed after all providers", exc_info=last_exc)
+    logger.error("Translation failed after all providers: %s", "; ".join(reasons), exc_info=last_exc)
     raise HTTPException(
         status_code=http_status.HTTP_502_BAD_GATEWAY,
-        detail="Translation service unavailable. Please try again.",
+        detail=f"Translation service unavailable ({'; '.join(reasons)}). Please try again.",
     ) from last_exc

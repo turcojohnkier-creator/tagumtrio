@@ -518,9 +518,62 @@ export async function restoreDatabaseApi(file) {
 }
 
 // Translate API
-export async function translateTextApi(text, target = 'en') {
-  return apiRequest('/v1/translate', {
-    method: 'POST',
-    body: JSON.stringify({ text, target }),
+//
+// The backend tries Google, then MyMemory. On Render all of them can fail at
+// once: Google blocks/rate-limits datacenter IPs and MyMemory's free quota is
+// per IP, shared with every other app on that IP. So if the backend gives up,
+// the browser asks Google itself, from the user's own connection (Google
+// allows this: it answers with Access-Control-Allow-Origin: *).
+const BROWSER_TRANSLATE_URL = 'https://translate.googleapis.com/translate_a/single'
+// Keep each request URL short: a Chinese character is 9 characters once encoded.
+const BROWSER_CHUNK_CHARS = 600
+
+function splitForBrowserTranslate(text) {
+  const pieces = text.split(/(?<=[.!?;\n。！？；])/)
+  const chunks = []
+  let current = ''
+  pieces.forEach((piece) => {
+    if (current && (current + piece).length > BROWSER_CHUNK_CHARS) {
+      chunks.push(current)
+      current = ''
+    }
+    // A single piece longer than a chunk (no punctuation) is cut hard.
+    while (piece.length > BROWSER_CHUNK_CHARS) {
+      chunks.push(piece.slice(0, BROWSER_CHUNK_CHARS))
+      piece = piece.slice(BROWSER_CHUNK_CHARS)
+    }
+    current += piece
   })
+  if (current) chunks.push(current)
+  return chunks
+}
+
+async function translateInBrowser(text, target) {
+  const parts = []
+  for (const chunk of splitForBrowserTranslate(text)) {
+    const params = new URLSearchParams({ client: 'gtx', sl: 'auto', tl: target, dt: 't', q: chunk })
+    const res = await fetch(`${BROWSER_TRANSLATE_URL}?${params}`)
+    if (!res.ok) throw new Error(`Browser translate failed: HTTP ${res.status}`)
+    const data = await res.json()
+    parts.push((data?.[0] || []).map((segment) => segment?.[0] || '').join(''))
+  }
+  const translated = parts.join('')
+  if (!translated) throw new Error('Browser translate returned nothing')
+  return translated
+}
+
+export async function translateTextApi(text, target = 'en') {
+  try {
+    return await apiRequest('/v1/translate', {
+      method: 'POST',
+      body: JSON.stringify({ text, target }),
+    })
+  } catch (serverError) {
+    try {
+      return { translated: await translateInBrowser(String(text || ''), target) }
+    } catch (browserError) {
+      console.warn('Translation failed on the server and in the browser', serverError, browserError)
+      throw serverError
+    }
+  }
 }

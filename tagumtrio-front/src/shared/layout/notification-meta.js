@@ -30,6 +30,7 @@ const META = {
   leave_request_gm_rejected: { icon: Undo2, tone: 'danger' },
   leave_request_status: { icon: CalendarCheck, tone: 'info' },
   leave_policy_updated: { icon: CalendarCheck, tone: 'info' },
+  leave_allowance_updated: { icon: CalendarCheck, tone: 'info' },
   announcement_new: { icon: Megaphone, tone: 'info' },
   reassignment_employee: { icon: ArrowLeftRight, tone: 'warning' },
   reassignment_leadman: { icon: ArrowLeftRight, tone: 'warning' },

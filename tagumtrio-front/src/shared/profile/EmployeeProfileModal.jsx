@@ -14,6 +14,7 @@ import Button from '../ui/Button'
 import Badge from '../ui/Badge'
 import Portal from '../ui/Portal'
 import Avatar from '../ui/Avatar'
+import LeaveDaysPanel from './LeaveDaysPanel'
 
 const RECENT_WORK_LIMIT = 5
 const RECENT_LEAVE_LIMIT = 3
@@ -318,7 +319,9 @@ export default function EmployeeProfileModal({ employee, onClose, onToggleActive
                     )}
                   </SectionCard>
 
-                  <SectionCard title="Leave requests" icon={CalendarCheck}>
+                  <SectionCard title="Leave" icon={CalendarCheck}>
+                    <LeaveDaysPanel employeeId={id} employeeName={name} />
+                    <p className="mb-2 text-xs font-semibold uppercase tracking-wide text-zinc-400">Leave requests</p>
                     <div className="grid grid-cols-3 gap-3">
                       <StatTile label="In progress" value={leaveCounts.pending || 0} />
                       <StatTile label="Approved" value={leaveCounts.approved || 0} />

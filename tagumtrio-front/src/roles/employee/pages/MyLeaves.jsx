@@ -5,6 +5,7 @@ import { useAuth } from '../../../context/auth-context'
 import { useAppData } from '../../../context/app-data-context'
 import { toManilaDateKey } from '../../../lib/datetime'
 import useLeavePolicy from '../../../shared/hooks/useLeavePolicy'
+import useLeaveBalance from '../../../shared/hooks/useLeaveBalance'
 import Card, { SectionTitle } from '../../../shared/ui/Card'
 import EmptyState from '../../../shared/ui/EmptyState'
 import Badge from '../../../shared/ui/Badge'
@@ -31,7 +32,7 @@ function LeaveWidget({ icon: Icon, iconClassName, value, label, hint }) {
 
 export default function MyLeaves() {
   const { user } = useAuth()
-  const { monthlyLeaveDays, maxDaysPerRequest } = useLeavePolicy()
+  const { monthlyLeaveDays: defaultLeaveDays, maxDaysPerRequest } = useLeavePolicy()
   const { getEmployeeLeaveRequests, submitLeaveRequest, formatDateTime, markNotificationsSeen } = useAppData()
   const [activeTab, setActiveTab] = useState('approved-leaves')
   // The leave form opens in a pop-up from the "+" tile, like Create Report.
@@ -53,6 +54,9 @@ export default function MyLeaves() {
   // "This month" in Philippine time ("YYYY-MM"), the same as the backend.
   const todayKey = toManilaDateKey()
   const thisMonthKey = (todayKey || '').slice(0, 7)
+  // HR may give this employee a different number of days this month.
+  const { balance } = useLeaveBalance(user?.id, thisMonthKey)
+  const monthlyLeaveDays = Number(balance?.monthlyLeaveDays ?? defaultLeaveDays)
   // Rejected requests give their days back, so they don't count (same rule as the backend).
   const requestsThisMonth = leaveRequests.filter((request) => {
     if (String(request.status || '').toLowerCase() === 'rejected') return false

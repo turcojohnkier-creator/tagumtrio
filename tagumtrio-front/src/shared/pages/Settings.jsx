@@ -180,7 +180,7 @@ function LeaveAllowanceCard({ t, dialog }) {
     <Card>
       <SectionTitle
         icon={CalendarDays}
-        hint={t('settings.leave_hint', `How many leave days each employee can use per month. It applies to everyone and resets on the 1st. One request still covers at most ${maxDaysPerRequest} days in a row. Set 0 to stop leave requests.`)}
+        hint={t('settings.leave_hint', `How many leave days each employee can use per month. It is the default for everyone and resets on the 1st. To give one employee a different number for a month, open their profile in the Employee Directory. One request still covers at most ${maxDaysPerRequest} days in a row. Set 0 to stop leave requests.`)}
       >
         {t('settings.leave_title', 'Leave allowance')}
       </SectionTitle>

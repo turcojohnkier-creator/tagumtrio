@@ -2,21 +2,33 @@ from __future__ import annotations
 
 import logging
 
-from fastapi import APIRouter, Depends, HTTPException, Query, status as http_status
+from fastapi import APIRouter, Depends, HTTPException, Path, Query, status as http_status
 from sqlalchemy.orm import Session
 
 from app.core.database import get_db
 from app.deps import get_current_user
-from app.schemas.leave_request import LeavePolicy, LeavePolicyUpdate, LeaveRequestCreate, LeaveRequestPublic, LeaveRequestApprove
+from app.models.user import User
+from app.schemas.leave_request import (
+    LeaveAllowanceUpdate,
+    LeaveBalance,
+    LeavePolicy,
+    LeavePolicyUpdate,
+    LeaveRequestApprove,
+    LeaveRequestCreate,
+    LeaveRequestPublic,
+)
 from app.services.leave_service import (
     MAX_DAYS_PER_REQUEST,
     LeaveRequestNotFound,
     approve_leave_request,
     create_leave_request,
     forward_leave_request,
+    get_leave_balance,
     grant_leave_request,
     list_leave_requests,
+    manila_month_key,
     reject_leave_request,
+    set_leave_allowance,
 )
 from app.services.notification_service import notify_role
 from app.services.settings_service import MONTHLY_LEAVE_DAYS, get_monthly_leave_days, set_setting
@@ -72,6 +84,40 @@ def update_leave_policy(payload: LeavePolicyUpdate, db: Session = Depends(get_db
             db.rollback()
             logger.exception("Could not notify employees about the new leave allowance")
     return _policy(db)
+
+
+_MONTH_PATTERN = r"^\d{4}-(0[1-9]|1[0-2])$"
+
+
+@router.get("/balance", response_model=LeaveBalance)
+def get_balance(
+    db: Session = Depends(get_db),
+    employee_id: int | None = Query(default=None, alias="employeeId"),
+    month: str | None = Query(default=None, pattern=_MONTH_PATTERN),
+    current_user=Depends(get_current_user),
+) -> LeaveBalance:
+    """One employee's leave days for a month (default: this month). Employees
+    only ever get their own."""
+    if current_user.role == "employee" or employee_id is None:
+        employee_id = current_user.id
+    return get_leave_balance(db, employee_id, month or manila_month_key())
+
+
+@router.put("/allowances/{employee_id}/{month}", response_model=LeaveBalance)
+def put_allowance(
+    employee_id: int,
+    payload: LeaveAllowanceUpdate,
+    month: str = Path(..., pattern=_MONTH_PATTERN),
+    db: Session = Depends(get_db),
+    current_user=Depends(get_current_user),
+) -> LeaveBalance:
+    """HR sets one employee's leave days for a whole month (null = company default)."""
+    if current_user.role not in {"hr", "admin"}:
+        raise HTTPException(status_code=http_status.HTTP_403_FORBIDDEN, detail="Only HR can change an employee's leave days")
+    employee = db.get(User, employee_id)
+    if employee is None or str(employee.role or "").lower() != "employee":
+        raise HTTPException(status_code=http_status.HTTP_404_NOT_FOUND, detail="Employee not found")
+    return set_leave_allowance(db, employee_id, month, payload.days, updated_by=current_user.id)
 
 
 @router.post("", response_model=LeaveRequestPublic)

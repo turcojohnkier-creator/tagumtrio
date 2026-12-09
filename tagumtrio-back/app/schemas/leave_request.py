@@ -48,3 +48,23 @@ class LeavePolicyUpdate(BaseModel):
 
     class Config:
         populate_by_name = True
+
+
+class LeaveBalance(BaseModel):
+    """One employee's leave days for one month ("YYYY-MM", Philippine time)."""
+    employee_id: int = Field(..., alias="employeeId")
+    month: str
+    # What the employee gets that month: HR's number for them, else the default.
+    monthly_leave_days: int = Field(..., alias="monthlyLeaveDays")
+    default_days: int = Field(..., alias="defaultDays")
+    is_custom: bool = Field(..., alias="isCustom")
+    used_days: int = Field(..., alias="usedDays")
+    remaining_days: int = Field(..., alias="remainingDays")
+
+    class Config:
+        populate_by_name = True
+
+
+class LeaveAllowanceUpdate(BaseModel):
+    """HR's leave days for one employee for one month. null = company default."""
+    days: int | None = Field(default=None, ge=0, le=31)

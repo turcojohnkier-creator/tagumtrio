@@ -355,6 +355,26 @@ export async function updateLeavePolicyApi(monthlyLeaveDays) {
   })
 }
 
+// One employee's leave days for a month ("YYYY-MM", default this month):
+// { employeeId, month, monthlyLeaveDays, defaultDays, isCustom, usedDays, remainingDays }.
+// Employees always get their own.
+export async function fetchLeaveBalanceApi({ employeeId, month } = {}) {
+  const query = new URLSearchParams()
+  if (employeeId != null) query.set('employeeId', String(employeeId))
+  if (month) query.set('month', month)
+  const suffix = query.toString() ? `?${query}` : ''
+  return apiRequest(`/v1/leave-requests/balance${suffix}`)
+}
+
+// HR sets one employee's leave days for a whole month. days = null goes back
+// to the company-wide allowance.
+export async function saveLeaveAllowanceApi(employeeId, month, days) {
+  return apiRequest(`/v1/leave-requests/allowances/${encodeURIComponent(employeeId)}/${encodeURIComponent(month)}`, {
+    method: 'PUT',
+    body: JSON.stringify({ days }),
+  })
+}
+
 // Leave steps: HR forwards -> GM approves -> HR grants. HR or the GM can reject.
 // The backend records the signed-in user as the one who did the step.
 function leaveStepApi(step) {

@@ -1,15 +1,18 @@
 from __future__ import annotations
 
 from datetime import date, datetime, timedelta, timezone
+import logging
 import uuid
 
 from sqlalchemy.orm import Session
 
+from app.models.leave_allowance import LeaveAllowance
 from app.models.leave_request import LeaveRequest
-from app.schemas.leave_request import LeaveRequestCreate, LeaveRequestPublic
+from app.schemas.leave_request import LeaveBalance, LeaveRequestCreate, LeaveRequestPublic
 from app.services.notification_service import create_notification, notify_role
 from app.services.settings_service import get_monthly_leave_days
 
+logger = logging.getLogger(__name__)
 
 # A leave request goes Employee -> HR -> GM -> HR -> Employee:
 #   pending_hr  : filed, HR checks it (forward to GM, or reject)
@@ -96,6 +99,101 @@ def _start_of_manila_month(now: datetime) -> datetime:
     return local.replace(day=1, hour=0, minute=0, second=0, microsecond=0)
 
 
+def manila_month_key(now: datetime | None = None) -> str:
+    """The current month in Philippine time, as "YYYY-MM"."""
+    return _start_of_manila_month(now or datetime.now(timezone.utc)).strftime("%Y-%m")
+
+
+def _month_bounds(month: str) -> tuple[datetime, datetime]:
+    """[start, end) of a "YYYY-MM" month in Philippine time."""
+    year, mon = (int(part) for part in month.split("-"))
+    start = datetime(year, mon, 1, tzinfo=MANILA)
+    end = datetime(year + (mon == 12), 1 if mon == 12 else mon + 1, 1, tzinfo=MANILA)
+    return start, end
+
+
+def get_allowance_for(db: Session, employee_id: int, month: str) -> tuple[int, bool]:
+    """(leave days the employee gets that month, whether HR set it for them).
+    Without HR's own number for that month it's the company-wide allowance."""
+    row = (
+        db.query(LeaveAllowance)
+        .filter(LeaveAllowance.employee_id == int(employee_id), LeaveAllowance.month == month)
+        .first()
+    )
+    if row is not None:
+        return max(0, int(row.days)), True
+    return get_monthly_leave_days(db), False
+
+
+def used_leave_days(db: Session, employee_id: int, month: str) -> int:
+    """Days held by requests filed in that month. Days are held from the moment
+    a request is filed (at every review step); a rejection gives them back."""
+    start, end = _month_bounds(month)
+    rows = (
+        db.query(LeaveRequest)
+        .filter(
+            LeaveRequest.employee_id == int(employee_id),
+            LeaveRequest.requested_at >= start,
+            LeaveRequest.requested_at < end,
+            LeaveRequest.status != REJECTED,
+        )
+        .all()
+    )
+    return sum(leave_days(row.start_date, row.end_date) for row in rows)
+
+
+def get_leave_balance(db: Session, employee_id: int, month: str) -> LeaveBalance:
+    days, is_custom = get_allowance_for(db, employee_id, month)
+    used = used_leave_days(db, employee_id, month)
+    return LeaveBalance(
+        employeeId=int(employee_id),
+        month=month,
+        monthlyLeaveDays=days,
+        defaultDays=get_monthly_leave_days(db),
+        isCustom=is_custom,
+        usedDays=used,
+        remainingDays=max(0, days - used),
+    )
+
+
+def set_leave_allowance(db: Session, employee_id: int, month: str, days: int | None, updated_by: int | None = None) -> LeaveBalance:
+    """HR sets the employee's leave days for one month. None puts them back on
+    the company-wide allowance."""
+    row = (
+        db.query(LeaveAllowance)
+        .filter(LeaveAllowance.employee_id == int(employee_id), LeaveAllowance.month == month)
+        .first()
+    )
+    if days is None:
+        if row is not None:
+            db.delete(row)
+    else:
+        if row is None:
+            row = LeaveAllowance(employee_id=int(employee_id), month=month)
+        row.days = int(days)
+        row.updated_by = updated_by
+        db.add(row)
+    db.commit()
+
+    balance = get_leave_balance(db, employee_id, month)
+    # The number is already saved; a notification failure shouldn't undo that.
+    try:
+        count = balance.monthly_leave_days
+        month_name = _month_bounds(month)[0].strftime("%B %Y")
+        create_notification(
+            db,
+            int(employee_id),
+            "leave_allowance_updated",
+            "Leave days updated",
+            f"HR set your leave days for {month_name} to {count} day{'' if count == 1 else 's'}.",
+            "/app/portal/leaves",
+        )
+    except Exception:
+        db.rollback()
+        logger.exception("Could not notify employee %s about their leave days", employee_id)
+    return balance
+
+
 def _format_range(record: LeaveRequest) -> str:
     start = _parse_day(record.start_date)
     end = _parse_day(record.end_date) or start
@@ -120,21 +218,13 @@ def create_leave_request(db: Session, payload: LeaveRequestCreate) -> LeaveReque
     if requested_days > MAX_DAYS_PER_REQUEST:
         raise ValueError(f"A leave request can cover at most {MAX_DAYS_PER_REQUEST} consecutive days.")
 
-    # Requests filed since the 1st of this month. Days are held from the moment
-    # a request is filed (at every review step); a rejection gives them back.
-    existing_this_month = (
-        db.query(LeaveRequest)
-        .filter(
-            LeaveRequest.employee_id == int(payload.employee_id),
-            LeaveRequest.requested_at >= _start_of_manila_month(now),
-            LeaveRequest.status != REJECTED,
-        )
-        .all()
-    )
-    monthly_days = get_monthly_leave_days(db)
+    # The employee's allowance this month: HR's number for them, or the
+    # company-wide one. Requests filed this month count against it.
+    month = manila_month_key(now)
+    monthly_days, _ = get_allowance_for(db, int(payload.employee_id), month)
     if monthly_days <= 0:
         raise ValueError("Leave requests are currently not available this month.")
-    used_days = sum(leave_days(row.start_date, row.end_date) for row in existing_this_month)
+    used_days = used_leave_days(db, int(payload.employee_id), month)
     remaining = monthly_days - used_days
     if remaining <= 0:
         raise ValueError(f"You've used all {monthly_days} leave day{'' if monthly_days == 1 else 's'} for this month.")
